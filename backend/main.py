@@ -5,7 +5,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from core.auth import Member, require_member
+from core.auth import Member, public_or_member, require_member
 from fastapi import Depends, Query, FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -130,8 +130,9 @@ async def database_error(request, exc):
     return JSONResponse({"detail": "Storage temporarily unavailable."}, status_code=503)
 
 
-# Routes that never read a member credential, so an Authorization header must not exempt them from the anonymous limit.
-PUBLIC_ROUTES = re.compile(r"/(demo/waste|demo-data/[^/]+|analyze/(water|energy|waste/materials)|dashboard/summary|agent-war-room"
+# Public routes: an Authorization header must not exempt them from the anonymous limit (waste inventory analysis optionally
+# reads a credential, but is open to anonymous callers).
+PUBLIC_ROUTES = re.compile(r"/(demo/waste|demo-data/[^/]+|analyze/(water|energy|waste/materials|waste/inventory)|dashboard/summary|agent-war-room"
                            r"|generate/action-plan|system/architecture|actions/[^/]+/execute|passports/[^/]+|v1/interface|v1/provision)")
 
 
@@ -466,7 +467,7 @@ INVENTORY_RESEARCH_SECONDS = 8.0
 def analyze_inventory(
     request: Request,
     body: InventoryRequest,
-    member: Member = Depends(require_member)
+    member: Member = Depends(public_or_member)
 ):
     import asyncio
     from contextvars import copy_context

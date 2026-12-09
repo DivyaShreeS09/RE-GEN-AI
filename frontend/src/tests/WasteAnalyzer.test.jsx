@@ -4,7 +4,8 @@ import WasteAnalyzer from '../components/WasteAnalyzer'
 import RecoveryPathwayGrid from '../components/RecoveryPathwayGrid'
 import { streamInventory } from '../api'
 
-vi.mock('../api', () => ({signIn: vi.fn(async () => true), streamInventory: vi.fn()}))
+// No sign-in export on purpose: public analysis must never ask for an account or email address.
+vi.mock('../api', () => ({streamInventory: vi.fn()}))
 
 it('keeps completed rows on cancellation and ignores stale snapshots', async () => {
   let publish
@@ -46,4 +47,17 @@ it('shows reviewed regional services and keeps Maps separate from public evidenc
   expect(screen.getByText(/Documented regional service/)).toBeVisible()
   expect(screen.getByRole('link', { name: /view public listing/i })).toHaveAttribute('href', 'https://scraptrove.com/')
   expect(screen.getAllByRole('link').some(link => link.getAttribute('href') === maps)).toBe(true)
+})
+
+it('analyzes anonymously: no sign-in or email prompt, optional PIN is passed through', async () => {
+  streamInventory.mockReset()
+  streamInventory.mockResolvedValue(undefined)
+  render(<WasteAnalyzer />)
+  fireEvent.change(screen.getByLabelText('Material description'), {target:{value:'used cooking oil'}})
+  fireEvent.change(screen.getByLabelText('Quantity'), {target:{value:'5'}})
+  fireEvent.click(screen.getByRole('button', {name:'Analyze Waste Streams'}))
+  await waitFor(() => expect(streamInventory).toHaveBeenCalledTimes(1))
+  expect(streamInventory.mock.calls[0][0].items[0]).toMatchObject({material:'used cooking oil', quantity:5})
+  expect(screen.queryByText(/e-?mail/i)).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })

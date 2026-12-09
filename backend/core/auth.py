@@ -61,6 +61,23 @@ async def expensive_member(request: Request) -> Member:
     return member
 
 
+PUBLIC_TENANT = "__public__"   # reserved: owns no records, so anonymous analysis can reach no facility or tenant data
+
+
+async def public_or_member(request: Request) -> Member:
+    """Public analysis endpoints: no credential means the anonymous public member (viewer, no sites, no tenant records,
+    no cloud AI). A valid credential still resolves to its own member; an invalid or expired one is treated as anonymous
+    instead of blocking a public page. Other roles and facility routes keep using require_member."""
+    if not request.headers.get("Authorization"):
+        return Member(PUBLIC_TENANT, "anonymous", "viewer", ())
+    try:
+        return await require_member(request)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        return Member(PUBLIC_TENANT, "anonymous", "viewer", ())
+
+
 async def require_member(request: Request) -> Member:
     if hasattr(request.state, "member"):
         return request.state.member

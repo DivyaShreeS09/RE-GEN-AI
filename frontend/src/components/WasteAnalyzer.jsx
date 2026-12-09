@@ -1,6 +1,5 @@
 import RecoveryPathwayGrid from './RecoveryPathwayGrid'
 import { useState, useEffect, useRef } from 'react'
-import { signIn } from '../api'
 import { Trash2 } from 'lucide-react'
 
 function BatchResultPanel({ batchResult }) {
@@ -292,7 +291,7 @@ export default function WasteAnalyzer({ onResult, uploadResult }) {
         throw new Error('Enter a material and valid quantity for every row.')
       if (pin && !/^[1-9][0-9]{5}$/.test(pin))
         throw new Error('Enter a valid six-digit PIN.')
-      if (!(await signIn()) || controller.signal.aborted) return
+      if (controller.signal.aborted) return
       const streamStarted = performance.now()
       let firstPathwaysMs
       await streamInventory({

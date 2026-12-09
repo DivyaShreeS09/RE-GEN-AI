@@ -381,3 +381,21 @@ def test_empty_or_unavailable_provider_produces_terminal_state(monkeypatch, toke
         assert intelligence["research_status"] == expected
         assert result["public_lead_count"] == 0
         assert any(route["maps_search_links"] for route in intelligence["pathways"])
+
+
+def test_anonymous_public_analysis_needs_no_credential_and_reaches_no_private_data(token_for):
+    import json
+    body = {"service_pin": "600082", "items": [{"material": "Used cooking oil", "quantity": 5, "unit": "kg", "condition": "used"}]}
+    anonymous = TestClient(app, headers={"Accept": "application/x-ndjson"})
+    response = anonymous.post("/analyze/waste/inventory", json=body)
+    assert response.status_code == 200
+    final = [json.loads(line) for line in response.text.splitlines()][-1]
+    assert final["items"][0]["intelligence"]["pathways"]
+    # A stale or invalid credential must not block a public page.
+    stale = TestClient(app, headers={"Accept": "application/x-ndjson", "Authorization": "Bearer not-a-valid-token"})
+    assert stale.post("/analyze/waste/inventory", json=body).status_code == 200
+    # Input validation still applies to anonymous callers.
+    assert anonymous.post("/analyze/waste/inventory", json={**body, "service_pin": "123x"}).status_code == 422
+    # Everything that is not public analysis still requires a member.
+    assert anonymous.post("/analyze/waste", json={"waste_type": "paper", "quantity_kg": 1}).status_code == 401
+    assert anonymous.get("/v1/sites").status_code == 401
