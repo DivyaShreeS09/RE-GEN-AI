@@ -19,7 +19,7 @@ What if every building could tell you where it was wasting resources — before 
 
 </div>
 
-![RE:GEN AI landing page](docs/screenshots/01-landing.png)
+![RE:GEN AI landing page](docs/screenshots/01-landing.jpg)
 
 > **Software release:** Local validation complete at the December 9 freeze. New hosted staging deployment and physical sensor commissioning are pending. Screenshots and video show the original interface.
 
@@ -44,6 +44,8 @@ No sensors yet? Start with spreadsheets or the built-in synthetic demo. Have met
 
 Investigate unusual night flow, consumption spikes, tank and pump behaviour using available meter evidence.
 
+<img src="docs/screenshots/11-water-panel.png" alt="Silent water loss panel" />
+
 </td><td width="50%" valign="top">
 
 ### ⚡ Energy Intelligence
@@ -51,6 +53,8 @@ Investigate unusual night flow, consumption spikes, tank and pump behaviour usin
 **What is consuming power after everyone leaves?**
 
 Explore off-hours usage, abnormal consumption and equipment-level patterns where metering supports them.
+
+<img src="docs/screenshots/12-energy-panel.png" alt="Energy waste panel" />
 
 </td></tr>
 <tr><td valign="top">
