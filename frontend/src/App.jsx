@@ -26,7 +26,7 @@ const ImpactProjection = lazy(() => import('./components/ImpactProjection'))
 const InterventionSimulator = lazy(() => import('./components/InterventionSimulator'))
 const ResourceLossHeatmap = lazy(() => import('./components/ResourceLossHeatmap'))
 const UploadCenter = lazy(() => import('./components/UploadCenter'))
-const AgentWarRoom = lazy(() => import('./components/AgentWarRoom'))
+const DemoAgentWarRoom = lazy(() => import('./components/DemoAgentWarRoom'))
 const WasteAnalyzer = lazy(() => import('./components/WasteAnalyzer'))
 const OperationsWorkspace = lazy(() => import('./components/ops/OperationsWorkspace'))
 
@@ -875,7 +875,7 @@ export default function App() {
               {link.zone} · {link.date} · {link.basis} {link.limitation}
             </p>)}
             <a href="#action-plan" className="text-cyan-400">Review investigation and approval status</a>
-            </section> : <><p>Simulated campus · demonstration replay</p><AgentWarRoom initialData={warRoomData} wasteResult={wasteResult} /></>}
+            </section> : <><p>Simulated campus · demonstration replay</p><DemoAgentWarRoom initialData={warRoomData} wasteResult={wasteResult} /></>}
 
           <div className="section-divider" />
           <ActionPlan inventory={wasteResult} uploadedRecovery={uploadResult?.decision?.recovery_priorities} data={actionPlanData} selectedBuilding={selectedBuilding} analysisId={uploadResult?.analysis_id} />
