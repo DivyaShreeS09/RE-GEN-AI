@@ -21,6 +21,7 @@ const SymbiosisBoard = lazy(() => import('./components/SymbiosisBoard'))
 const CollectiveRecoveryBoard = lazy(() => import('./components/CollectiveRecoveryBoard'))
 const PartnerDirectory = lazy(() => import('./components/PartnerDirectory'))
 const DigitalTwinCampus = lazy(() => import('./components/DigitalTwinCampus'))
+const DemoDigitalTwin = lazy(() => import('./components/DemoDigitalTwin'))
 const ImpactProjection = lazy(() => import('./components/ImpactProjection'))
 const InterventionSimulator = lazy(() => import('./components/InterventionSimulator'))
 const ResourceLossHeatmap = lazy(() => import('./components/ResourceLossHeatmap'))
@@ -824,7 +825,7 @@ export default function App() {
 
           <div className="section-divider" />
           {uploadResult ? <><DigitalTwinCampus key={`twin-${uploadResult.analysis_id}`} uploadResult={uploadResult} onBuildingSelect={setSelectedBuilding} /><MeterZones key={`meters-${uploadResult.analysis_id}`} /></>
-            : <DigitalTwinCampus waterData={waterData} energyData={energyData} onBuildingSelect={setSelectedBuilding} />}
+            : <DemoDigitalTwin onBuildingSelect={setSelectedBuilding} />}
 
           <div className="section-divider" />
           <WasteAnalyzer onResult={setWasteResult} uploadResult={uploadResult} />
