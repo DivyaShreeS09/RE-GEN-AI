@@ -89,7 +89,7 @@ def test_revision_one_preserves_unassigned_legacy_analysis():
     with Session(legacy) as db:
         assert db.get(AnalysisRun, identifier).org_name == "Synthetic legacy facility"
         assert db.get(RunOwner, identifier) is None
-        assert db.scalars(select(SchemaRevision.version)).all() == [3]
+        assert db.scalars(select(SchemaRevision.version)).all() == [7]
         from sqlalchemy import inspect
         assert inspect(legacy).has_table("execution_jobs")
     legacy.dispose()
@@ -113,7 +113,114 @@ def test_upgrade_revision_one_and_restore_synthetic_backup(tmp_path):
     upgrade(target)
     with target.connect() as conn:
         assert conn.exec_driver_sql("SELECT id FROM fixture_marker").scalar_one() == 19
-        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 3
+        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 7
         assert inspect(conn).has_table("execution_jobs")
         assert inspect(conn).has_table("mission_inference_budgets")
     target.dispose()
+
+
+def test_revision_three_upgrades_additively_to_universal_facility_schema(tmp_path):
+    from sqlalchemy import create_engine, inspect
+    from core.database import AnalysisRun, RunOwner
+    from core.execution_queue import ExecutionJob
+    from core.database import MissionInferenceBudget
+    from core.schema import REVISION_4_MODELS, REVISION_5_MODELS, REVISION_6_MODELS, REVISION_7_MODELS, SchemaRevision, upgrade
+    from core.telemetry import Device, Observation
+    target = create_engine(f"sqlite:///{tmp_path / 'rev3.db'}")
+    for table in (SchemaRevision, AnalysisRun, RunOwner, ExecutionJob, MissionInferenceBudget, Device, Observation):
+        table.__table__.create(target)
+    with target.begin() as conn:
+        conn.execute(SchemaRevision.__table__.insert().values(version=3))
+        conn.exec_driver_sql("INSERT INTO analysis_runs (org_name, org_type, created_at, payload) VALUES ('Synthetic revision-three site', 'University', '2026-01-01 00:00:00', '{}')")
+        conn.exec_driver_sql("INSERT INTO analysis_run_owners VALUES (1, 'tenant-three')")
+        conn.exec_driver_sql("INSERT INTO meter_devices VALUES ('legacy-meter', 'tenant-three', '{}', 'hash')")
+    assert not inspect(target).has_table("facility_sites")
+    upgrade(target)
+    upgrade(target)
+    with target.connect() as conn:
+        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 7
+        assert all(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_4_MODELS, *REVISION_5_MODELS, *REVISION_6_MODELS, *REVISION_7_MODELS))
+        assert conn.exec_driver_sql("SELECT org_name FROM analysis_runs").scalar_one() == "Synthetic revision-three site"
+        assert conn.exec_driver_sql("SELECT tenant FROM analysis_run_owners").scalar_one() == "tenant-three"
+        assert conn.exec_driver_sql("SELECT id FROM meter_devices").scalar_one() == "legacy-meter"
+        indexes = {i["name"] for i in inspect(conn).get_indexes("hw_observations")}
+        assert "ix_hw_obs_tenant_time" in indexes and "ix_hw_obs_range" not in indexes   # revision 6 drops the duplicate
+    target.dispose()
+
+
+def test_revision_four_upgrades_additively_to_operational_schema(tmp_path):
+    from sqlalchemy import create_engine, inspect
+    from core.database import Base
+    from core.schema import REVISION_4_MODELS, REVISION_5_MODELS, REVISION_6_MODELS, SchemaRevision, upgrade
+    target = create_engine(f"sqlite:///{tmp_path / 'rev4.db'}")
+    base = {t for t in Base.metadata.tables if t not in {m.__tablename__ for m in (*REVISION_5_MODELS, *REVISION_6_MODELS)}}
+    Base.metadata.create_all(target, tables=[Base.metadata.tables[t] for t in base])
+    with target.begin() as conn:
+        SchemaRevision.__table__.create(conn, checkfirst=True)
+        conn.execute(SchemaRevision.__table__.insert().values(version=4))
+        conn.exec_driver_sql("INSERT INTO facility_sites (id, tenant, name, facility_type, data_origin, archived, created_at) VALUES ('s1', 't1', 'Existing site', 'custom', 'real', 0, '2026-01-01 00:00:00')")
+    assert not inspect(target).has_table("mon_alerts")
+    upgrade(target)
+    upgrade(target)
+    with target.connect() as conn:
+        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 7
+        assert all(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_5_MODELS, *REVISION_6_MODELS))
+        assert conn.exec_driver_sql("SELECT name FROM facility_sites").scalar_one() == "Existing site"
+    target.dispose()
+
+
+def test_universal_schema_compiles_for_postgresql_with_composite_tenant_keys():
+    """Offline DDL check; the live PostgreSQL suite exercises the same tables when REGEN_TEST_POSTGRES=1."""
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+    from core.schema import REVISION_4_MODELS, REVISION_5_MODELS
+    ddl = {m.__tablename__: str(CreateTable(m.__table__).compile(dialect=postgresql.dialect())) for m in (*REVISION_4_MODELS, *REVISION_5_MODELS)}
+    assert "BIGSERIAL" in ddl["hw_observations"] and "TIMESTAMP WITH TIME ZONE" in ddl["hw_observations"]
+    for table in ("facility_zones", "facility_assets", "hw_devices", "hw_observations"):
+        assert "FOREIGN KEY(tenant" in ddl[table] and "ON DELETE RESTRICT" in ddl[table], table
+    assert "UNIQUE (tenant, id)" in ddl["hw_devices"] and "UNIQUE (device_id, metric, observed_at)" in ddl["hw_observations"]
+
+
+def test_failed_postgresql_migration_rolls_back_completely_and_can_be_retried():
+    """Audit 4: a migration that fails part-way leaves the database at its old revision, and the retry succeeds."""
+    import os
+    import pytest
+    if os.environ.get("REGEN_TEST_POSTGRES") != "1":
+        pytest.skip("Needs the PostgreSQL integration target (transactional DDL).")
+    from uuid import uuid4
+    import psycopg
+    from sqlalchemy import create_engine, event, inspect
+    from sqlalchemy.engine import make_url
+    from core.database import Base
+    from core.schema import REVISION_4_MODELS, REVISION_5_MODELS, REVISION_6_MODELS, SchemaRevision, upgrade
+    dsn = os.environ["REGEN_TEST_POSTGRES_DSN"]
+    schema = "migration_" + uuid4().hex
+    with psycopg.connect(dsn, autocommit=True) as plain:
+        plain.execute(psycopg.sql.SQL("CREATE SCHEMA {}").format(psycopg.sql.Identifier(schema)))
+    url = make_url(dsn).set(drivername="postgresql+psycopg").update_query_dict({"options": "-csearch_path=" + schema})
+    target = create_engine(url)
+    try:
+        base = {t for t in Base.metadata.tables if t not in {m.__tablename__ for m in (*REVISION_5_MODELS, *REVISION_6_MODELS)}}
+        Base.metadata.create_all(target, tables=[Base.metadata.tables[t] for t in base])
+        with target.begin() as conn:
+            SchemaRevision.__table__.create(conn, checkfirst=True)
+            conn.execute(SchemaRevision.__table__.insert().values(version=4))
+
+        @event.listens_for(target, "before_cursor_execute")
+        def fail_at_the_end(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("UPDATE regen_schema_revision"):
+                raise RuntimeError("injected failure after the new tables were created")
+        with pytest.raises(Exception, match="injected failure"):
+            upgrade(target)
+        event.remove(target, "before_cursor_execute", fail_at_the_end)
+        with target.connect() as conn:
+            assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 4
+            assert not any(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_5_MODELS, *REVISION_6_MODELS))    # nothing half-applied
+        upgrade(target)
+        with target.connect() as conn:
+            assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 7
+            assert all(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_5_MODELS, *REVISION_6_MODELS))
+    finally:
+        target.dispose()
+        with psycopg.connect(dsn, autocommit=True) as plain:
+            plain.execute(psycopg.sql.SQL("DROP SCHEMA {} CASCADE").format(psycopg.sql.Identifier(schema)))

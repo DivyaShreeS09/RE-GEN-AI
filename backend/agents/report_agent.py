@@ -1,13 +1,10 @@
-# Gemini is used ONLY to generate the following narrative field: executive_summary.
-# All numeric fields (silent_losses, campus_health_index, building_risk_ranking, action_plan
-# thresholds, sdg_alignment, data_notice) are computed by deterministic Python above the call.
+# Every field of the report, including the executive summary, is produced by deterministic code.
 from datetime import datetime, timezone
 from core.guardrails import get_disclaimer, get_simulated_notice
-from core.ai_client import call_ai, ai_status
 
 
 def _fallback_summary(water, energy, impact, regen, ranked,
-                      data_source: str = "Simulated sensor logs, January 15–21, 2024",
+                      data_source: str = "Synthetic demo observations, 5–25 October 2026",
                       org_name: str = None) -> str:
     if impact.get("evidence_type") == "historical analysis":
         observations = [f"{label}: {result[key]:,.2f} {unit} observed."
@@ -26,12 +23,12 @@ def _fallback_summary(water, energy, impact, regen, ranked,
     water_skip = water.get("status") == "skipped"
     energy_skip = energy.get("status") == "skipped"
     water_line = (
-        f"Water leakage analysis: {water.get('total_wasted_liters', 0)} L estimated wasted "
+        f"Water: {water.get('total_wasted_liters', 0)} L above the contextual baseline "
         f"(Rs. {water.get('estimated_cost_inr', 0)} for this period)."
         if not water_skip else "Water data not provided — water analysis skipped."
     )
     energy_line = (
-        f"After-hours energy waste: {energy.get('total_wasted_kwh', 0)} kWh "
+        f"Electricity: {energy.get('total_wasted_kwh', 0)} kWh above the contextual baseline "
         f"(Rs. {energy.get('estimated_cost_inr', 0)} for this period)."
         if not energy_skip else "Energy data not provided — energy analysis skipped."
     )
@@ -39,7 +36,7 @@ def _fallback_summary(water, energy, impact, regen, ranked,
         f"RE:GEN AI {org_label}Sustainability Analysis — {datetime.now(timezone.utc).strftime('%B %d, %Y')}\n\n"
         f"Data source: {data_source}.\n"
         f"{water_line} {energy_line} "
-        f"Combined estimated reporting-period utility loss: Rs. {total_loss}.\n\n"
+        f"Estimated value of that excess, pending inspection: Rs. {total_loss}.\n\n"
         f"Top recommended intervention: "
         f"{ranked[0]['recommended_action'] if ranked else 'No critical actions detected'}. "
         f"Recommended timeline: {ranked[0].get('timeline', 'immediately') if ranked else 'as soon as possible'}.\n\n"
@@ -62,7 +59,7 @@ def generate_report(
     waste_result:      dict = None,
     org_name:          str = None,
     org_type:          str = None,
-    data_source:       str = "Simulated sensor logs, January 15–21, 2024",
+    data_source:       str = "Synthetic demo observations, 5–25 October 2026",
     coverage:          dict = None,
     analysis_metadata: dict = None,
 ) -> dict:
@@ -108,54 +105,12 @@ def generate_report(
         ],
     }
 
-    # --- AI executive summary ---
-    fallback = _fallback_summary(
+    # The executive summary is written from the computed figures; no model text enters the report.
+    executive_summary = _fallback_summary(
         water_result, energy_result, impact_result, regen_score_result, ranked,
         data_source=data_source, org_name=org_name,
     )
-    total_loss = round(
-        (water_result.get("estimated_cost_inr") or 0) + (energy_result.get("estimated_cost_inr") or 0), 2
-    )
-    level_label  = analysis_metadata.get("overall_label", "Advanced AI Analysis") if analysis_metadata else "Advanced AI Analysis"
-    coverage_pct = coverage.get("data_coverage_pct") if coverage else None
-    skipped_mods = ", ".join(m["module"] for m in (analysis_metadata or {}).get("skipped_modules", [])) or "None"
-    anomaly_note = (
-        f"Note: Anomaly detection was unavailable at this data resolution (analysis level: {level_label}). "
-        f"Figures reflect consumption estimates only, not confirmed leakage or waste events. "
-        f"Dataset coverage: {coverage_pct}."
-        if analysis_metadata and not analysis_metadata.get("anomaly_detection_available", True)
-        else ""
-    )
-    prompt = f"""You are a sustainability analyst. Write a professional 3-paragraph executive summary (max 180 words) for a sustainability officer.
-
-Use the recorded analysis metrics.
-Analysis level: {level_label}. Dataset coverage: {coverage_pct}. Skipped modules: {skipped_mods}.
-
-Key findings:
-- Water leakage: {water_result.get('total_wasted_liters', 0)} L wasted (severity: {water_result.get('severity','').upper()}, estimated Rs. {water_result.get('estimated_cost_inr', 0)} for this period)
-- Energy waste: {energy_result.get('total_wasted_kwh', 0)} kWh after-hours (severity: {energy_result.get('severity','').upper()}, estimated Rs. {energy_result.get('estimated_cost_inr', 0)} for this period)
-- Combined reporting-period utility loss: estimated Rs. {total_loss}
-- CO2 reduction potential: {impact_result.get('total_co2_saved_kg', 0)} kg/week ({impact_result.get('vehicle_km_equivalent', 0)} km of car travel)
-- RE:GEN Score: {regen_score_result.get('before_score','N/A')}/100 now -> {regen_score_result.get('after_score','N/A')}/100 post-action
-- Top priority action: {ranked[0]['recommended_action'] if ranked else 'None'}
-{anomaly_note}
-
-Paragraph 1: What is the current situation and what is at risk — be honest about data limitations if analysis level is not Level 3.
-Paragraph 2: What the agents recommend doing first and why it matters.
-Paragraph 3: Expected impact if all interventions are applied.
-
-Rules:
-- Use "estimated" for all financial figures
-- Do not claim exact profits or guarantee outcomes
-- Do not say: revolutionary, powerful AI, real-time intelligence, next-generation solution
-- If analysis level is not Level 3, explicitly acknowledge findings are based on consumption estimates, not confirmed anomalies
-- Do NOT infer or describe operational behavior (pipe leaks, equipment faults, after-hours usage patterns, zone-specific events) that was not present in the provided data above
-- Only describe findings that appear in the Key findings section; do not add additional problems or losses
-- End with one sentence stating this is a prototype decision-support system"""
-
-    historical = impact_result.get("evidence_type") == "historical analysis"
-    executive_summary, ai_used = (fallback, False) if historical else call_ai(prompt, fallback)
-    if historical:
+    if impact_result.get("evidence_type") == "historical analysis":
         action_plan.update(next_30_days=[], long_term=[])
 
     # SDG summary narrative
@@ -201,9 +156,9 @@ Rules:
         "coverage":           coverage or {},
         "analysis_metadata":  analysis_metadata or {},
         "executive_summary":  executive_summary,
-        "ai_enhanced":        ai_used,
+        "ai_enhanced":        False,
         "computation_type":   "deterministic",
-        "ai_layer":           ai_status(),
+        "ai_layer":           {"available": False, "provider": None, "model": None, "layer": "Rule-based (deterministic)"},
         "action_plan":        action_plan,
         "cross_resource_relationships": decision_result.get("cross_resource_relationships", []),
         "resource_evidence": {domain: {

@@ -109,7 +109,7 @@ export default function CollectiveRecoveryBoard({ onOpenMission }) {
           disabled={busy}
           onClick={load}
           className="flex gap-2 items-center rounded-lg
-            bg-emerald-600 px-4 py-2 text-white"
+            bg-emerald-700 px-4 py-2 text-white"
         >
           <RefreshCw size={16} />
           {busy ? 'Loading...' : 'Discover compatible batches'}

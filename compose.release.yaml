@@ -4,6 +4,8 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    # Four API processes may hold 20 connections each, the two workers 20 each; the default limit of 100 is below that.
+    command: ["postgres", "-c", "max_connections=200"]
     env_file:
       - ${REGEN_RELEASE_DIR:?Set release directory}/postgres.env
     volumes:
@@ -17,12 +19,17 @@ services:
       retries: 10
     security_opt:
       - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
 
   migrate:
     build: ./backend
-    command: ["python", "-m", "core.schema"]
+    command: ["sh", "-c", "python -m core.config_check && python -m core.schema"]
     env_file: &backend_env
       - ${REGEN_RELEASE_DIR:?Set release directory}/backend.env
+    volumes: &auth_cert
+      # Public signing certificate of the identity provider; set REGEN_AUTH_CERT_FILE=/run/regen/auth-cert.pem in backend.env.
+      - ${REGEN_RELEASE_DIR:?Set release directory}/auth-cert.pem:/run/regen/auth-cert.pem:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -33,17 +40,50 @@ services:
     command: ["python", "scripts/mission_worker.py"]
     restart: unless-stopped
     env_file: *backend_env
+    volumes: *auth_cert
     depends_on: &after_migration
       migrate:
         condition: service_completed_successfully
     security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    pids_limit: 128
+
+  monitor:
+    # Continuous monitoring: independent of the dashboard and of every AI provider.
+    build: ./backend
+    command: ["python", "scripts/monitor_worker.py"]
+    restart: unless-stopped
+    env_file: *backend_env
+    volumes: *auth_cert
+    depends_on: *after_migration
+    healthcheck:
+      test: ["CMD", "python", "scripts/monitor_worker.py", "--check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+    # Evaluating or reporting on a 1,000-device site peaks near 420 MiB (measured); leave headroom above that.
+    mem_limit: 1g
+    pids_limit: 128
 
   backend:
     build: ./backend
     restart: unless-stopped
     env_file: *backend_env
+    volumes: *auth_cert
     depends_on: *after_migration
+    environment:
+      # Only the frontend container and the host-side TLS proxy (seen as the bridge gateway) may state client address and protocol.
+      REGEN_TRUSTED_PROXIES: 172.30.77.10/32,172.30.77.1/32
     expose: ["8000"]
+    # Per API process: about 360 MiB under a small-site mix, up to 590 MiB after 1,000-device site work (measured).
+    # With 4 processes and large sites set REGEN_API_MEM_LIMIT=3g (see docs/OPERATIONS.md section 10).
+    mem_limit: ${REGEN_API_MEM_LIMIT:-2g}
+    # Counts threads too: each API process can run about 50 (40 of them request threads); 512 covers REGEN_API_WORKERS up to 8.
+    pids_limit: ${REGEN_API_PIDS_LIMIT:-512}
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=3).close()"]
       interval: 15s
@@ -58,14 +98,26 @@ services:
         VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:-}
         VITE_OIDC_AUTHORIZE_URL: ${VITE_OIDC_AUTHORIZE_URL:-}
         VITE_OIDC_TOKEN_URL: ${VITE_OIDC_TOKEN_URL:-}
+        VITE_OIDC_LOGOUT_URL: ${VITE_OIDC_LOGOUT_URL:-}
     restart: unless-stopped
     depends_on:
       backend:
         condition: service_healthy
     ports:
       - "127.0.0.1:8080:80"
+    networks:
+      default:
+        ipv4_address: 172.30.77.10
     security_opt:
       - no-new-privileges:true
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed so that proxy trust can name exact addresses. Change here, in backend REGEN_TRUSTED_PROXIES and in frontend/nginx.conf together.
+        - subnet: 172.30.77.0/24
+          gateway: 172.30.77.1
 
 volumes:
   postgres_data:

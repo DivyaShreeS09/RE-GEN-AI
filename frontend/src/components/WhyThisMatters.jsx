@@ -71,14 +71,14 @@ export default function WhyThisMatters() {
       {/* Stats banner */}
       <div className="glass-card p-6">
         <p className="text-xs text-slate-500 uppercase tracking-widest mb-6 text-center">
-          Projected impact at scale — if deployed across a 5,000-student campus
+          What RE:GEN AI helps a campus do
         </p>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
           {[
-            { value: '400–800 L', unit: 'water/day', label: 'Potential leakage recovery', color: '#00e5ff' },
-            { value: '200–500', unit: 'kWh/week', label: 'After-hours energy recovery', color: '#eab308' },
-            { value: '1–2 t', unit: 'CO₂/year', label: 'Reduction per campus unit', color: '#22c55e' },
-            { value: '₹1.3–5 L', unit: 'per year', label: 'Estimated utility + waste saving', color: '#00ff88' },
+            { value: 'Spot leaks', unit: 'water', label: 'Make overnight and unexplained flow visible sooner.', color: '#00e5ff' },
+            { value: 'Cut idle load', unit: 'electricity', label: 'Identify opportunities to reduce unnecessary after-hours electricity consumption.', color: '#eab308' },
+            { value: 'Trace emissions', unit: 'carbon', label: 'Tie any reduction to documented factors rather than assumptions.', color: '#22c55e' },
+            { value: 'Prioritise spend', unit: 'cost', label: 'Rank actions by evidence so effort goes where it matters most.', color: '#00ff88' },
           ].map((s, i) => (
             <div key={i}>
               <p className="text-2xl font-black" style={{ color: s.color }}>{s.value}</p>
@@ -88,8 +88,8 @@ export default function WhyThisMatters() {
           ))}
         </div>
         <p className="text-xs text-slate-600 text-center mt-5">
-          Figures are benchmark estimates for a 5,000-student campus. Actual impact depends on campus size,
-          infrastructure condition, and intervention quality.
+          These are aims, not measured results. Actual impact depends on campus size, infrastructure condition,
+          and intervention quality, and RE:GEN AI reports only what the evidence supports.
         </p>
       </div>
     </section>

@@ -8,19 +8,21 @@ from datetime import datetime, timedelta
 from typing import Literal
 from statistics import median
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import AwareDatetime, Field
-from sqlalchemy import JSON, Column, Float, Integer, String, UniqueConstraint, select
+from sqlalchemy import JSON, Column, Float, Integer, String, UniqueConstraint, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from core.auth import Member, require_member
+from core import ratelimit
+from core.auth import Member, require_member, require_org_wide
 from core.database import Base, engine
 from core.data_processor import UNIT_CONVERSION
 from core.recovery import Input, Name, admin, now
 
 router = APIRouter(tags=["Telemetry"])
 UNITS = {"water_counter": "L", "energy_counter": "kWh", "power": "kW"}
+MAX_ANALYSIS_ROWS = 50000
 
 
 class DeviceInput(Input):
@@ -70,6 +72,7 @@ class Reading(Input):
 @router.post("/devices", status_code=201)
 def register_device(body: DeviceInput, member: Member = Depends(require_member)):
     admin(member)
+    require_org_wide(member)       # these meters belong to no site; every member route below needs organization-wide access
     if (body.tariff_paise_per_unit is None) != (body.tariff_source is None):
         raise HTTPException(422, "Supply both a per-interval-unit tariff and its source.")
     token = secrets.token_urlsafe(32)
@@ -98,6 +101,9 @@ def ingest(identifier: str, readings: list[Reading], request: Request):
         device = db.get(Device, identifier)
         if scheme.lower() != "bearer" or not device or not secrets.compare_digest(
                 device.token_hash, hashlib.sha256(token.encode()).hexdigest()):
+            db.rollback()                  # end the read before the limiter writes on its own connection
+            if ratelimit.enforced():
+                ratelimit.shared_hit("anon", ratelimit.client_ip(request), ratelimit.allowance("REGEN_ANON_REQUESTS_PER_MIN", 120))
             raise HTTPException(401, "Device authentication required.")
         return store_readings(db, device, readings, "device_http")
 
@@ -141,6 +147,7 @@ def store_readings(db, device, readings, source):
 @router.post("/devices/{identifier}/import")
 async def import_readings(identifier: str, file: UploadFile = File(...), mapping: str = Form("{}"),
                           preview: bool = Form(True), member: Member = Depends(require_member)):
+    require_org_wide(member)
     import json
     from core.data_processor import _parse_bytes
     content = await file.read(2 * 1024 * 1024 + 1)
@@ -165,6 +172,7 @@ async def import_readings(identifier: str, file: UploadFile = File(...), mapping
 
 @router.post("/devices/{identifier}/manual")
 def manual_reading(identifier: str, reading: Reading, member: Member = Depends(require_member)):
+    require_org_wide(member)
     with Session(engine) as db:
         device = db.scalar(select(Device).where(Device.id == identifier, Device.tenant == member.tenant))
         if device is None:
@@ -173,14 +181,24 @@ def manual_reading(identifier: str, reading: Reading, member: Member = Depends(r
 
 
 @router.get("/devices/{identifier}/observations")
-def observations(identifier: str, member: Member = Depends(require_member)):
+def observations_endpoint(identifier: str, member: Member = Depends(require_member), limit: int = Query(500, ge=1, le=5000),
+                          window_days: int = Query(30, ge=1, le=366)):
+    require_org_wide(member)
+    return observations(identifier, member, limit, window_days)
+
+
+def observations(identifier: str, member: Member, limit: int = 500, window_days: int = 30):
+    """Interval series and findings. Analysis covers the whole indexed time window; `limit` only bounds the returned tail."""
     with Session(engine) as db:
         device = db.scalar(select(Device).where(Device.id == identifier, Device.tenant == member.tenant))
         if device is None:
             raise HTTPException(404, "Device unavailable.")
         config = device.configuration
-        rows = list(reversed(db.scalars(select(Observation).where(Observation.device == identifier)
-                             .order_by(Observation.timestamp.desc()).limit(500)).all()))
+        current = now()
+        newest = db.scalar(select(func.max(Observation.timestamp)).where(Observation.device == identifier))
+        horizon = (datetime.fromisoformat(newest) if newest else current) - timedelta(days=window_days)
+        rows = list(reversed(db.scalars(select(Observation).where(Observation.device == identifier, Observation.timestamp >= horizon.isoformat())
+                             .order_by(Observation.timestamp.desc()).limit(MAX_ANALYSIS_ROWS)).all()))
         current = now()
         result = []
         recent_rates = []
@@ -221,9 +239,10 @@ def observations(identifier: str, member: Member = Depends(require_member)):
                                  basis="Three consecutive intervals above matched UTC-hour and occupancy/schedule baseline.",
                                  next_step="Authorized facility staff should inspect this instrumented zone."))
         return dict(tariff_source=config.get("tariff_source"), findings=findings, device=identifier, zone_id=config["zone_id"], metric=config["metric"], source=rows[-1].quality.get("source") if rows else None,
+                    analysed_observations=len(result), window_days=window_days,
                     calibrated=datetime.fromisoformat(config["calibration_due"]) >= current,
                     stale=stale,
-                    interval_unit="L" if config["metric"] == "water_counter" else "kWh", readings=result)
+                    interval_unit="L" if config["metric"] == "water_counter" else "kWh", readings=result[-limit:])
 
 class WorkOrder(Base):
     __tablename__ = "meter_work_orders"
@@ -237,6 +256,7 @@ class WorkOrder(Base):
 @router.post("/devices/{identifier}/work-orders")
 def open_work_order(identifier: str, member: Member = Depends(require_member)):
     admin(member)
+    require_org_wide(member)
     data = observations(identifier, member)
     if not data["findings"] or data["stale"]:
         raise HTTPException(409, "Current calibrated meter evidence required.")
@@ -267,6 +287,7 @@ class Maintenance(Input):
 def verify_work_order(identifier: str, body: Maintenance, member: Member = Depends(require_member)):
     from sqlalchemy import update
     admin(member)
+    require_org_wide(member)
     with Session(engine) as db:
         row = db.scalar(select(WorkOrder).where(WorkOrder.id == identifier, WorkOrder.tenant == member.tenant))
         if row is None:
@@ -295,6 +316,7 @@ def verify_work_order(identifier: str, body: Maintenance, member: Member = Depen
 
 @router.get("/devices")
 def list_devices(member: Member = Depends(require_member)):
+    require_org_wide(member)
     with Session(engine) as db:
         rows = db.scalars(select(Device).where(Device.tenant == member.tenant).order_by(Device.id).limit(500))
         return [{"id": row.id, "zone_id": row.configuration["zone_id"], "metric": row.configuration["metric"]}
@@ -304,6 +326,7 @@ def list_devices(member: Member = Depends(require_member)):
 @router.get("/devices/{identifier}/balance")
 def meter_balance(identifier: str, member: Member = Depends(require_member)):
     from math import fsum
+    require_org_wide(member)
     with Session(engine) as db:
         parent = db.scalar(select(Device).where(Device.id == identifier, Device.tenant == member.tenant))
         if not parent:

@@ -7,12 +7,14 @@
 !core/
 !core/*.py
 !data/
-!data/energy_usage.csv
+!data/demo_energy.csv
 !data/fuel_usage.csv
 !data/occupancy.csv
-!data/water_usage.csv
+!data/demo_water.csv
+!data/demo_expected_events.json
 !data/waste_knowledge_base.json
 !data/benchmark_reference.json
 !data/recovery_references.json
+!data/facility_templates.json
 !scripts/
 !scripts/mission_worker.py

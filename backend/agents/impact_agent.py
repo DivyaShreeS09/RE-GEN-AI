@@ -15,7 +15,7 @@ WEEKS_PER_YEAR              = 52
 def analyze_impact(water_saved_liters: float, energy_saved_kwh: float, waste_value_inr: float,
                    fuel_co2_kg: float = 0.0, *, weekly_demo: bool = False,
                    water_rate=WATER_COST_PER_LITER, energy_rate=ELECTRICITY_COST_PER_KWH,
-                   measured_context=False, utility_exposure_inr=None) -> dict:
+                   measured_context=False, utility_exposure_inr=None, period_days=7) -> dict:
     if measured_context:
         return {
             "agent": "Pollution & Impact Agent", "status": "analyzed", "confidence": None,
@@ -55,14 +55,16 @@ def analyze_impact(water_saved_liters: float, energy_saved_kwh: float, waste_val
         2,
     )
 
+    per_year = WEEKS_PER_YEAR * 7 / period_days
     annual_projections = {
-        "water_liters":    round(water_saved_liters   * WEEKS_PER_YEAR),
-        "energy_kwh":      round(energy_saved_kwh      * WEEKS_PER_YEAR, 1),
-        "co2_kg":          round(total_co2_saved_kg    * WEEKS_PER_YEAR, 1),
-        "financial_inr":   round(total_financial_benefit * WEEKS_PER_YEAR),
-        "trees_equivalent": round(trees_equivalent),
-        "vehicle_km":      round(vehicle_km_equivalent  * WEEKS_PER_YEAR, 1),
-        "note": "Estimated annual projection — assumes same weekly loss rate sustained for 52 weeks with no intervention.",
+        "water_liters":    round(water_saved_liters   * per_year),
+        "energy_kwh":      round(energy_saved_kwh      * per_year, 1),
+        "co2_kg":          round(total_co2_saved_kg    * per_year, 1),
+        "financial_inr":   round(total_financial_benefit * per_year),
+        "trees_equivalent": round(total_co2_saved_kg * per_year / 100 * TREES_SAVED_PER_100KG_CO2),
+        "vehicle_km":      round(vehicle_km_equivalent  * per_year, 1),
+        "period_days": period_days,
+        "note": f"Conditional projection: assumes the rate seen in this {period_days}-day period continues for a year with no intervention.",
     }
 
     if not weekly_demo:
@@ -96,7 +98,7 @@ def analyze_impact(water_saved_liters: float, energy_saved_kwh: float, waste_val
             "goal": "7", "title": "Affordable & Clean Energy", "relevance": "High",
             "contribution": (
                 f"Eliminating {energy_saved_kwh} kWh of after-hours energy waste in this period reduces the electricity "
-                f"bill by an estimated Rs. {round(energy_saved_kwh * 8)} and lowers reliance on grid power "
+                f"bill by an estimated Rs. {round(energy_saved_kwh * energy_rate)} and lowers reliance on grid power "
                 "(India emission factor: 0.82 kg CO2/kWh)."
             ),
         },

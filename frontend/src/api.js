@@ -30,18 +30,19 @@ export const analyzeUpload = (formData) =>
 export const interpretDatasets = (payload) =>
   api.post('/interpret/datasets', payload)
 
-export const getHistory = (orgName, limit = 20) =>
-  api.get(`/history/${encodeURIComponent(orgName)}`, { params: { limit } })
-
 export const BASE_URL = BASE
 
 // The OIDC client is public. Facility access tokens live only in memory.
 let accessToken = null
 let expiresAt = 0
+/** Window event raised when the server stops accepting a token this page was using. */
+export const SESSION_ENDED = 'regen-session-ended'
 api.interceptors.response.use(response => response, error => {
   if (error.response?.status === 401) {
+    const hadToken = Boolean(accessToken)
     accessToken = null
     delete api.defaults.headers.common.Authorization
+    if (hadToken) window.dispatchEvent(new Event(SESSION_ENDED))
   }
   return Promise.reject(error)
 })
@@ -54,10 +55,15 @@ function issuerEndpoint(value) {
   return value
 }
 
+/** The synthetic identity exists only in a Vite development server on the loopback origin; production builds compile it out. */
+export const localDemoAvailable = () => Boolean(import.meta.env.DEV && import.meta.env.VITE_LOCAL_IDENTITY === '1' &&
+  ['http://localhost:15173', 'http://127.0.0.1:15173'].includes(location.origin))
+export const identityConfigured = () => Boolean(clientId && import.meta.env.VITE_OIDC_AUTHORIZE_URL?.startsWith('https://') &&
+  import.meta.env.VITE_OIDC_TOKEN_URL?.startsWith('https://'))
+
 export async function signIn() {
   if (accessToken && Date.now() < expiresAt) return true
-  if (import.meta.env.DEV && import.meta.env.VITE_LOCAL_IDENTITY === '1' &&
-      ['http://localhost:15173', 'http://127.0.0.1:15173'].includes(location.origin)) {
+  if (import.meta.env.DEV && localDemoAvailable()) {
     const {data} = await axios.post('/api/dev/session', {}, {headers: {'X-Regen-Local': '1'}})
     accessToken = data.access_token
     expiresAt = Date.now() + (data.expires_in - 10) * 1000
@@ -101,6 +107,33 @@ export function finishSignIn() {
     return true
   })()
   return callback
+}
+
+/** Shared axios client for the facility operations API (same in-memory bearer token). */
+export const http = api
+export const isSignedIn = () => Boolean(accessToken) && Date.now() < expiresAt
+/** Forget the in-memory token and selected facility; continue to the identity provider's logout page when one is configured. */
+export function signOut() {
+  accessToken = null
+  expiresAt = 0
+  callback = undefined
+  delete api.defaults.headers.common.Authorization
+  for (const key of ['regen-pkce', 'regen-site', 'regen-signin-destination']) sessionStorage.removeItem(key)
+  const logout = import.meta.env.VITE_OIDC_LOGOUT_URL
+  if (logout) location.assign(issuerEndpoint(logout))
+}
+/** Display-only claims of the in-memory token. The server enforces every permission. */
+export function sessionClaims() {
+  if (!accessToken) return null
+  try {
+    const payload = JSON.parse(atob(accessToken.split('.')[1].replaceAll('-', '+').replaceAll('_', '/')))
+    const meta = payload.app_metadata || {}
+    // Name and email are shown only when the identity provider put them in the token; nothing is derived or invented.
+    const text = v => (typeof v === 'string' && v.trim() ? v.trim() : null)
+    // null means organization-wide access, which needs the explicit "*" claim; a missing claim grants no facility.
+    return { tenant: meta.tenant_id, role: meta.regen_role, sites: meta.regen_sites === '*' ? null : Array.isArray(meta.regen_sites) ? meta.regen_sites : [],
+      name: text(payload.name) || text(payload.preferred_username), email: text(payload.email) }
+  } catch { return null }
 }
 
 const consentHeaders = enabled => enabled ? {headers: {'X-AI-Consent': 'yes'}} : {}

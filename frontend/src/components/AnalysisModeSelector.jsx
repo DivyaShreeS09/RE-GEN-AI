@@ -1,10 +1,18 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 export default function AnalysisModeSelector({ open, onDemo, onUpload, onClose }) {
   const [hovered, setHovered] = useState(null)
+  const first = useRef(null)
+  useEffect(() => { if (open) first.current?.focus() }, [open])
 
   if (!open) return null
+  // The cards behave as buttons for keyboard and assistive technology users too.
+  const asButton = (action, label, name) => ({
+    role: 'button', tabIndex: 0, 'aria-label': label, onClick: action,
+    onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); action() } },
+    onFocus: () => setHovered(name), onBlur: () => setHovered(null),
+  })
 
   const cardBase = {
     position: 'relative',
@@ -40,6 +48,7 @@ export default function AnalysisModeSelector({ open, onDemo, onUpload, onClose }
           }}
         >
           <motion.div
+            role="dialog" aria-modal="true" aria-label="Choose Analysis Mode"
             initial={{ scale: 0.93, opacity: 0, y: 16 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.93, opacity: 0, y: 16 }}
@@ -85,7 +94,8 @@ export default function AnalysisModeSelector({ open, onDemo, onUpload, onClose }
 
               {/* Demo card */}
               <div
-                onClick={onDemo}
+                ref={first}
+                {...asButton(onDemo, 'Demo Analysis: bundled demonstration datasets', 'demo')}
                 onMouseEnter={() => setHovered('demo')}
                 onMouseLeave={() => setHovered(null)}
                 style={{
@@ -157,7 +167,7 @@ export default function AnalysisModeSelector({ open, onDemo, onUpload, onClose }
 
               {/* Upload card */}
               <div
-                onClick={onUpload}
+                {...asButton(onUpload, 'Upload Your Data', 'upload')}
                 onMouseEnter={() => setHovered('upload')}
                 onMouseLeave={() => setHovered(null)}
                 style={{
@@ -205,7 +215,7 @@ export default function AnalysisModeSelector({ open, onDemo, onUpload, onClose }
                   <span style={{ fontSize: 9.5, color: 'rgba(100,116,139,0.8)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
                     Coming Soon:&nbsp;
                   </span>
-                  <span style={{ fontSize: 10.5, color: 'rgba(100,116,139,0.7)' }}>PDF · Images · IoT API · ERP Integration</span>
+                  <span style={{ fontSize: 10.5, color: 'rgba(100,116,139,0.7)' }}>PDF · Images · ERP Integration (connect meters in Facility Operations)</span>
                 </div>
 
                 <div style={{

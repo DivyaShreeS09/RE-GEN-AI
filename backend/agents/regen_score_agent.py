@@ -1,4 +1,5 @@
-from core.scoring import REGEN_SCORE_WEIGHTS, calculate_regen_score, severity_label
+from core.scoring import (ENERGY_DIVISOR_KWH, REGEN_SCORE_WEIGHTS, WATER_DIVISOR_L, calculate_regen_score, saving_potential,
+                          severity_label)
 from core.guardrails import get_disclaimer
 
 
@@ -72,8 +73,8 @@ def compute_regen_score(water_result: dict, energy_result: dict,
     wasted_liters = water_result.get("total_wasted_liters", 0)
     wasted_kwh    = energy_result.get("total_wasted_kwh",   0)
 
-    water_saving_potential  = min(100, 100 - (wasted_liters / 10))
-    energy_saving_potential = min(100, 100 - (wasted_kwh    / 5))
+    water_saving_potential  = saving_potential(wasted_liters, water_result.get("reporting_days") or 7, WATER_DIVISOR_L)
+    energy_saving_potential = saving_potential(wasted_kwh, energy_result.get("reporting_days") or 7, ENERGY_DIVISOR_KWH)
 
     # Derive waste_recovery from real waste data when available.
     # circularity_score (batch) or hidden_value_score (single-item) are both 0-100 recovery
@@ -103,7 +104,7 @@ def compute_regen_score(water_result: dict, energy_result: dict,
         energy_score=max(0, energy_saving_potential - 20),
         co2_score=max(0, sustainability_score      - 15),
         urgency_score=max(0, urgency_reduction     - 15),
-        feasibility_score=feasibility_avg          - 10,
+        feasibility_score=max(0, feasibility_avg   - 10),
     )
 
     after_score = calculate_regen_score(
@@ -200,7 +201,9 @@ def compute_regen_score(water_result: dict, energy_result: dict,
         "current_rating":         severity_label(before_score),
         "target_rating":          None if historical else severity_label(after_score),
         "methodology": {"weights": REGEN_SCORE_WEIGHTS, "scale": "0 to 100", "missing_waste_baseline": 60,
-                             "interpretation": "Modeled intervention potential; no measured diversion or savings."},
+                             "interpretation": "Modeled intervention potential; no measured diversion or savings.",
+                             "current_score_offsets": {"waste": 25, "water": 20, "energy": 20, "co2": 15, "urgency": 15, "feasibility": 10},
+                             "offsets_basis": "The current score subtracts these fixed modelling offsets from each sub-score; they are assumptions, not measurements."},
         "score_breakdown":        score_breakdown,
         "campus_health_index":    campus_health_index,
         "building_risk_ranking":  building_risk_ranking,

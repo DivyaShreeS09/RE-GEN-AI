@@ -1,5 +1,9 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { validateUpload, BASE_URL } from '../api'
+import { getSite, listSites } from '../opsApi'
+import { timeZoneOptions } from './ops/labels'
+
+const DEFAULT_ZONE = 'Asia/Kolkata'
 
 const CARD_STYLE = {
   background: 'rgba(3,9,20,0.72)',
@@ -233,7 +237,6 @@ function AnalysisQualityGuide() {
 const COMING_SOON = [
   { icon: '📄', label: 'PDF Reports' },
   { icon: '🖼️', label: 'Images / Photos' },
-  { icon: '📡', label: 'IoT API' },
   { icon: '🏢', label: 'ERP Integration' },
   { icon: '🏗️', label: 'BMS Systems' },
 ]
@@ -358,13 +361,13 @@ function DropZone({ datasetId: _datasetId, color, onFile, validating, validation
               {validationInfo.zones_detected.slice(0, 3).join(', ')}
             </span>
           )}
-          {validationInfo.anomaly_pre_labeled === false && (
+          {validationInfo.ignored_label_columns?.length > 0 && (
             <span style={{
               padding: '2px 8px', borderRadius: 50,
               background: 'rgba(251,191,36,0.10)', border: '1px solid rgba(251,191,36,0.25)',
               fontSize: 10, color: '#fbbf24', fontWeight: 600,
             }}>
-              Auto anomaly detection
+              Label columns ignored: {validationInfo.ignored_label_columns.join(', ')}
             </span>
           )}
         </div>
@@ -723,10 +726,36 @@ function WasteInventoryTable({ onManualChange, color, state }) {
   )
 }
 
+const FIELD_STYLE = {
+  width: '100%', padding: '9px 12px', borderRadius: 9,
+  background: 'rgba(255,255,255,0.04)',
+  border: '1px solid rgba(255,255,255,0.10)',
+  color: '#fff', fontSize: 12, fontFamily: 'inherit', outline: 'none',
+}
+
 // ── Main component ──────────────────────────────────────────────────────────
 export default function UploadCenter({ onProceed, onBack }) {
   const [orgName, setOrgName] = useState('')
   const [orgType, setOrgType] = useState(ORG_TYPES[0])
+  const [zone, setZone] = useState(DEFAULT_ZONE)
+  const [facilities, setFacilities] = useState([])
+  const [facility, setFacility] = useState('')
+
+  // Facilities are optional and need a signed-in session; without one the zone stays editable on its own.
+  useEffect(() => {
+    let live = true
+    Promise.resolve().then(listSites).then(rows => { if (live && Array.isArray(rows)) setFacilities(rows.filter(r => !r.archived)) }).catch(() => {})
+    return () => { live = false }
+  }, [])
+
+  const chooseFacility = async id => {
+    setFacility(id)
+    if (!id) return
+    try {
+      const site = await getSite(id)
+      if (site?.config?.timezone) setZone(site.config.timezone)
+    } catch { /* The zone stays as it was and can still be edited. */ }
+  }
 
   // Per-dataset state
   const [datasetStates, setDatasetStates] = useState({
@@ -763,6 +792,7 @@ export default function UploadCenter({ onProceed, onBack }) {
       const formData = new FormData()
       formData.append('file', file)
       formData.append('dataset_type', dsId)
+      formData.append('timezone', zone)
       const res = await validateUpload(formData)
       const info = res.data
       if (!info.valid) {
@@ -797,6 +827,7 @@ export default function UploadCenter({ onProceed, onBack }) {
     onProceed({
       orgName:  orgName || 'My Organization',
       orgType,
+      timezone: zone,
       water:    datasetStates.water,
       energy:   datasetStates.energy,
       fuel:     datasetStates.fuel,
@@ -899,6 +930,31 @@ export default function UploadCenter({ onProceed, onBack }) {
                   <option key={t} value={t} style={{ background: '#0a1220' }}>{t}</option>
                 ))}
               </select>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 16 }}>
+            {facilities.length > 0 && (
+              <div style={{ flex: '1 1 200px' }}>
+                <label htmlFor="upload-facility" style={{ display: 'block', fontSize: 11.5, color: 'rgba(148,163,184,0.75)', marginBottom: 6 }}>
+                  Facility (optional)
+                </label>
+                <select id="upload-facility" value={facility} onChange={e => chooseFacility(e.target.value)} style={FIELD_STYLE}>
+                  <option value="" style={{ background: '#0a1220' }}>None selected</option>
+                  {facilities.map(f => <option key={f.id} value={f.id} style={{ background: '#0a1220' }}>{f.name}</option>)}
+                </select>
+              </div>
+            )}
+            <div style={{ flex: '2 1 260px' }}>
+              <label htmlFor="upload-timezone" style={{ display: 'block', fontSize: 11.5, color: 'rgba(148,163,184,0.75)', marginBottom: 6 }}>
+                Time zone of the files
+              </label>
+              <select id="upload-timezone" value={zone} onChange={e => setZone(e.target.value)} style={FIELD_STYLE}>
+                {timeZoneOptions(zone).map(([v, l]) => <option key={v} value={v} style={{ background: '#0a1220' }}>{l}</option>)}
+              </select>
+              <div style={{ fontSize: 10.5, color: 'rgba(100,116,139,0.7)', marginTop: 5, lineHeight: 1.5 }}>
+                {facility ? 'Taken from the selected facility; you can change it. ' : zone === DEFAULT_ZONE ? 'Default: India Standard Time. Change it if your files use another zone. ' : ''}
+                Days and hours are counted in this zone. Timestamps that already carry a UTC offset keep it.
+              </div>
             </div>
           </div>
         </div>

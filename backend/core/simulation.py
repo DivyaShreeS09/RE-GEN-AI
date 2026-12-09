@@ -6,17 +6,12 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 
 
 def load_water_data() -> pd.DataFrame:
-    path = os.path.join(DATA_DIR, "water_usage.csv")
-    df = pd.read_csv(path)
-    df["anomaly"] = df["anomaly"].astype(str).str.lower().map({"true": True, "false": False})
-    return df
+    """Synthetic demo observations (see scripts/make_demo_data.py). They carry no anomaly labels."""
+    return pd.read_csv(os.path.join(DATA_DIR, "demo_water.csv"), dtype=str)
 
 
 def load_energy_data() -> pd.DataFrame:
-    path = os.path.join(DATA_DIR, "energy_usage.csv")
-    df = pd.read_csv(path)
-    df["anomaly"] = df["anomaly"].astype(str).str.lower().map({"true": True, "false": False})
-    return df
+    return pd.read_csv(os.path.join(DATA_DIR, "demo_energy.csv"), dtype=str)
 
 
 def load_waste_kb() -> dict:

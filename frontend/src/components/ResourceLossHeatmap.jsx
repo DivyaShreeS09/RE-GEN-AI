@@ -1,65 +1,19 @@
 import { Droplets, Zap, Trash2, AlertTriangle, CheckCircle, XCircle } from 'lucide-react'
 
-/* ── Demo zones (only shown in Demo Mode) ─────────────────────────── */
-const DEMO_ZONES = [
-  {
-    name: 'Block-B Hostel',
-    water: 'high',     waterNote: 'Night-flow anomaly detected (Jan 16)',
-    energy: 'medium',  energyNote: 'Moderate after-hours usage',
-    waste: 'low',      wasteNote: 'Low-value organic waste',
-    risk: 'high',
-  },
-  {
-    name: 'Lab Block',
-    water: 'critical', waterNote: 'Major leak detected (Jan 19) — 3–5 AM',
-    energy: 'high',    energyNote: 'Extended equipment runtime',
-    waste: 'medium',   wasteNote: 'E-waste and paper mix',
-    risk: 'critical',
-  },
-  {
-    name: 'Seminar Hall',
-    water: 'low',      waterNote: 'Normal consumption',
-    energy: 'critical',energyNote: 'AC + lighting left on overnight (Jan 16)',
-    waste: 'low',      wasteNote: 'Minimal waste generation',
-    risk: 'high',
-  },
-  {
-    name: 'Computer Lab',
-    water: 'medium',   waterNote: 'Slightly elevated — check AC condensate',
-    energy: 'high',    energyNote: 'Equipment + AC anomaly (Jan 19)',
-    waste: 'medium',   wasteNote: 'E-waste and packaging',
-    risk: 'high',
-  },
-  {
-    name: 'Canteen',
-    water: 'low',      waterNote: 'Normal operational usage',
-    energy: 'low',     energyNote: 'Within expected range',
-    waste: 'high',     wasteNote: 'Food waste + packaging — recoverable',
-    risk: 'medium',
-  },
-  {
-    name: 'Admin Block',
-    water: 'none',     waterNote: 'No anomalies detected',
-    energy: 'medium',  energyNote: 'Some after-hours computer usage',
-    waste: 'low',      wasteNote: 'Paper and dry waste — recyclable',
-    risk: 'low',
-  },
-]
-
 const RISK_ORDER = { critical: 4, high: 3, medium: 2, low: 1, none: 0 }
 const RISK_LABEL = { critical: 'CRITICAL', high: 'HIGH', medium: 'MODERATE', low: 'LOW', none: 'CLEAR' }
 const RISK_COLOR = { critical: '#ef4444', high: '#f97316', medium: '#eab308', low: '#22c55e', none: '#6b7280' }
 
-/* ── Build upload-mode zones from anomaly events ─────────────────── */
-function buildUploadZones(waterData, energyData) {
+/* ── Zones from anomaly events: the same builder for demo and uploaded data ── */
+function buildZones(waterData, energyData) {
   const zones = new Map()
   for (const [resource, events] of [['water', waterData?.anomaly_events], ['energy', energyData?.anomaly_events]]) {
     for (const event of events || []) {
       const name = event.location || event.zone
       const key = name && name !== 'Unspecified' ? name : 'Unattributed facility observations'
       const zone = zones.get(key) || {
-        name: key, water: 'none', energy: 'none', waste: 'none', risk: 'none',
-        waterNote: 'No finding shown', energyNote: 'No finding shown', wasteNote: 'Not analysed', findings: [],
+        name: key, water: 'none', energy: 'none', waste: 'unassessed', risk: 'none',
+        waterNote: 'No finding shown', energyNote: 'No finding shown', wasteNote: 'Waste is not assessed by zone', findings: [],
       }
       const severity = event.severity || 'medium'
       const water = resource === 'water'
@@ -81,7 +35,7 @@ function buildUploadZones(waterData, energyData) {
 function RiskCell({ level, note }) {
   return (
     <div className={`px-2 py-1.5 rounded-lg text-center heatmap-${level}`} title={note}>
-      <p className="text-xs font-bold">{level.toUpperCase()}</p>
+      <p className="text-xs font-bold">{level === 'unassessed' ? 'N/A' : level.toUpperCase()}</p>
     </div>
   )
 }
@@ -90,7 +44,6 @@ function RiskCell({ level, note }) {
 function CoverageMap({ waterData, energyData, uploadResult }) {
   const meta = uploadResult?.analysis_metadata || {}
   const levelLabel = meta.overall_label || 'Basic Assessment'
-  const conf = meta.confidence_pct || 0
 
   const hasWater  = waterData && waterData.status !== 'skipped'
   const hasEnergy = energyData && energyData.status !== 'skipped'
@@ -142,7 +95,7 @@ function CoverageMap({ waterData, energyData, uploadResult }) {
             <p className="text-xs text-slate-400 leading-relaxed">
               The zone-level resource risk heatmap is generated from anomaly detection events.
               Anomaly detection requires hourly time-series data spanning ≥ 3 days with ≥ 12 unique hours per day.
-              The current data resolution ({levelLabel}, confidence {conf}%) does not support this analysis.
+              The current data resolution ({levelLabel}) does not support this analysis.
               Provide hourly operational logs (CSV from smart meters or BMS) to unlock the full heatmap.
             </p>
           </div>
@@ -222,32 +175,26 @@ export default function ResourceLossHeatmap({ waterData, energyData, uploadResul
     return <CoverageMap waterData={waterData} energyData={energyData} uploadResult={uploadResult} />
   }
 
-  const zones = isUploadMode
-    ? buildUploadZones(waterData, energyData)
-    : DEMO_ZONES
+  const zones = buildZones(waterData, energyData)
+  const sortedZones = [...zones].sort((a, b) => RISK_ORDER[b.risk] - RISK_ORDER[a.risk])
+  const criticalCount = zones.filter(z => z.risk === 'critical').length
+  const highCount = zones.filter(z => z.risk === 'high').length
 
-  // In upload mode: never fall back to DEMO_ZONES — show empty state with message instead
-  const zonesWithData = isUploadMode ? zones : (zones.length > 0 ? zones : DEMO_ZONES)
-  const sortedZones = [...zonesWithData].sort((a, b) => RISK_ORDER[b.risk] - RISK_ORDER[a.risk])
-  const criticalCount = zonesWithData.filter(z => z.risk === 'critical').length
-  const highCount = zonesWithData.filter(z => z.risk === 'high').length
-
+  const source = isUploadMode ? 'uploaded observations' : 'the simulated sample'
   const headingLabel = isUploadMode ? 'Resource Zone' : 'Campus Zone'
-  const dataSourceNote = isUploadMode
-    ? `Logical zones from uploaded observations. Baseline exceptions require investigation. ${zonesWithData.length} zone${zonesWithData.length !== 1 ? 's' : ''} with anomalies.`
-    : 'Zone-level resource risk derived from simulated sensor data. Risk levels are agent-computed from anomaly frequency, volume, and cost impact.'
+  const dataSourceNote = `Zones with baseline exceptions in ${source}. Each needs investigation. ${zones.length} zone${zones.length !== 1 ? 's' : ''} with anomalies.`
+    + (isUploadMode ? '' : ' Readings are synthetic; exceptions are detected by the same rule as uploads.')
 
-  // Upload mode with no anomaly zones found — show honest empty state
-  if (isUploadMode && zonesWithData.length === 0) {
+  if (zones.length === 0) {
     return (
       <section className="px-6 py-16 max-w-7xl mx-auto" id="heatmap">
         <div className="mb-8">
           <h2 className="text-3xl font-black text-white mb-2">
-            Resource Zone <span className="text-gradient-orange">Risk Heatmap</span>
+            {headingLabel} <span className="text-gradient-orange">Risk Heatmap</span>
           </h2>
         </div>
         <div className="glass-card p-8 text-center">
-          <p className="text-slate-400 mb-3">No anomaly zones detected in the uploaded data.</p>
+          <p className="text-slate-400 mb-3">No anomaly zones detected in {source}.</p>
           <p className="text-slate-600 text-sm">
             The heatmap is populated by anomaly events from water and energy analysis.
             No anomalies were flagged in the current dataset.
@@ -266,7 +213,7 @@ export default function ResourceLossHeatmap({ waterData, energyData, uploadResul
         <p className="text-slate-400 text-sm">{dataSourceNote}</p>
       </div>
 
-      {isUploadMode && sortedZones.map(zone => (
+      {sortedZones.map(zone => (
         <details key={zone.name} className="glass-card p-4 mb-3">
           <summary className="cursor-pointer text-sm text-white">{zone.name} · {zone.findings.length} observations</summary>
           <ul className="mt-3 space-y-2 text-sm text-slate-400">
@@ -362,7 +309,7 @@ export default function ResourceLossHeatmap({ waterData, energyData, uploadResul
           </div>
         ))}
         <span className="text-slate-600 ml-2">
-          — {isUploadMode ? 'Derived from detected anomaly events in uploaded data' : 'Derived from simulated sensor data'}
+          — Derived from detected anomaly events in {source}. N/A: not assessed.
         </span>
       </div>
     </section>

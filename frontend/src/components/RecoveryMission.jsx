@@ -205,6 +205,7 @@ export default function RecoveryMission({ analysisId, opportunity, openedMission
 
   return <section className="glass p-5 my-6" aria-label="Recovery mission">
     <h2 className="text-xl font-bold mb-4">Waste-to-Wealth recovery mission</h2>
+    {mission?.inputs?.material && <p className="text-sm text-slate-300 mb-3">Open mission: {mission.inputs.material} · {mission.inputs.quantity_g} g · {mission.inputs.condition}</p>}
     <form onSubmit={submit} className="grid gap-3 md:grid-cols-2">
       <label>Material <input defaultValue={opportunity?.material} name="material" maxLength={160} required /></label>
       <label>Condition <input defaultValue={opportunity?.condition} name="condition" maxLength={160} required /></label>
@@ -252,7 +253,7 @@ export default function RecoveryMission({ analysisId, opportunity, openedMission
               type="button"
               disabled={busy}
               onClick={refreshRecovery}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-white disabled:opacity-50"
+              className="rounded-lg bg-emerald-700 px-4 py-2 text-white disabled:opacity-50"
             >
               {busy ? 'Processing...' : 'Re-evaluate recovery opportunities'}
             </button>
