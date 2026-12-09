@@ -10,6 +10,7 @@ import WhyThisMatters from './components/WhyThisMatters'
 import SustainabilityAchievements from './components/SustainabilityAchievements'
 import IndiaGlobalSection from './components/IndiaGlobalSection'
 import AnalysisModeSelector from './components/AnalysisModeSelector'
+import SignInEmailDialog from './components/SignInEmailDialog'
 const MissionSummary = lazy(() => import('./components/MissionSummary'))
 import { getWarRoom, generateActionPlan, analyzeUpload, readMission } from './api'
 import { CheckCircle } from 'lucide-react'
@@ -577,6 +578,8 @@ export default function App() {
       {showMission && (
         <MissionControlOverlay step={missionStep} progress={missionProgress} isComplete={missionComplete} label={missionLabel} />
       )}
+
+      <SignInEmailDialog />
 
       {/* Mode selector modal */}
       <AnalysisModeSelector

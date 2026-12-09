@@ -76,7 +76,7 @@ from core.facility import router as facility_router
 from core.hardware import router as hardware_router
 from core.intelligence import router as intelligence_router
 from core.agent_safety import router as explain_router
-from core.reports import router as reports_router
+from core.reports import router as reports_router, manual_workers
 from core.access import router as access_router
 from core.monitoring import router as monitoring_router
 from core.workorders import router as workorders_router
@@ -335,6 +335,7 @@ def health_check():
         "system": "RE:GEN AI Sustainability Intelligence Platform",
         "version": "2.0.0",
         "modes": ["demo", "upload"],
+        "workers": "manual" if manual_workers() else "continuous",
         "disclaimer": get_disclaimer(),
         "data_notice": get_simulated_notice(),
     }

@@ -77,7 +77,8 @@ async def require_member(request: Request) -> Member:
     except OSError:
         raise HTTPException(503, "Signing certificate unavailable.")
     try:
-        if jwt.decode_header(token).get("alg") != "RS256":
+        # Only asymmetric algorithms, and only against the pinned public key: the key type must match the algorithm.
+        if jwt.decode_header(token).get("alg") not in ("RS256", "ES256"):
             raise ValueError()
         claims = jwt.decode(token, certs=cert, audience=audience)
         if claims["iss"] != issuer or claims.get("nbf", 0) > time.time():

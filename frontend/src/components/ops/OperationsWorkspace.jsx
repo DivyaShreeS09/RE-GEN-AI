@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, ClipboardCheck, FileText, Plus } from 'lucide-react'
-import { SESSION_ENDED, finishSignIn, isSignedIn, sessionClaims, signIn, signOut } from '../../api'
+import { SESSION_ENDED, emailSignIn, finishSignIn, isSignedIn, sessionClaims, signIn, signOut, workersMode } from '../../api'
 import { getSite, listNotifications, listSites, markNotificationRead } from '../../opsApi'
 import { AsyncView, Notice, OriginBadge, SeverityBadge } from './ui'
 import { ago, useAsync } from './helpers'
@@ -96,6 +96,8 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
   const [orderFocus, setOrderFocus] = useState(null)
   const [creating, setCreating] = useState(null)   // null, or { rehearsal }
   const [welcomed, setWelcomed] = useState(null)   // the facility just created
+  const [workers, setWorkers] = useState('continuous')
+  useEffect(() => { let live = true; workersMode().then(mode => { if (live) setWorkers(mode) }); return () => { live = false } }, [])
   const claims = signed ? sessionClaims() : null
   const role = claims?.role
   const canCreate = role === 'admin' && !claims?.sites
@@ -134,7 +136,7 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
     setAuthBusy(true); setAuthError(null)
     try {
       sessionStorage.setItem('regen-signin-destination', signInDestination)
-      if (await signIn()) { setSigned(true); setAuthNotice(null) } else return   // redirecting to the identity provider
+      if (await signIn()) { setSigned(true); setAuthNotice(null) } else if (emailSignIn()) { setAuthBusy(false); return } else return   // an emailed link continues the sign-in; otherwise redirecting to the identity provider
     } catch (e) { setAuthError(e.message) }
     setAuthBusy(false)
   }
@@ -174,6 +176,10 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
         </div>
         <div className="flex items-center gap-2 ml-auto">{current && <Bell key={current.id} siteId={current.id} onOpen={() => setTab('alerts')} />}{account}</div>
       </header>
+
+      {workers === 'manual' && (
+        <Notice kind="info">Hosted staging: there is no background worker here. Monitoring, reports and investigations run only when you
+          request them (for example “Evaluate now”); this deployment does not watch your facility continuously.</Notice>)}
 
       {welcomed && current && welcomed.id === current.id && (
         <Notice kind="ok"><span className="mr-2">{welcomed.name} is ready. Register a device to start receiving readings.</span>
