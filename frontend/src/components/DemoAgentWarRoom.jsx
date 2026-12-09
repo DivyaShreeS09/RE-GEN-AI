@@ -2,7 +2,7 @@
 // Restored verbatim from git history (AgentWarRoom.jsx at ed534da, the last version before the facility reconstruction).
 // Every finding, reasoning step and recommendation here belongs to the simulated sample campus. It is never used for
 // uploaded analyses or for actual facility operations, which keep their own evidence-driven views.
-import { getWarRoom } from '../api'
+import { DEMO_AGENTS, DEMO_WASTE } from './demoWarRoomScenario'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { RefreshCw } from 'lucide-react'
@@ -1169,8 +1169,11 @@ function CenterStage({ agents, activeAgent, setActiveAgent, wasteResult }) {
 }
 
 /* ── Main export ────────────────────────────────────── */
-export default function DemoAgentWarRoom({ initialData, wasteResult, uploadResult }) {
-  const [agents,       setAgents]      = useState(uploadResult?.war_room || initialData)
+export default function DemoAgentWarRoom({ wasteResult: analyzedWaste }) {
+  /* Demo only: the frozen original scenario. A waste analysis the visitor runs on this page still takes precedence. */
+  const wasteResult = analyzedWaste ?? DEMO_WASTE
+  const uploadResult = null
+  const [agents,       setAgents]      = useState(DEMO_AGENTS)
   const [loading,      setLoading]     = useState(false)
   const [activeAgent,  setActiveAgent] = useState(null)
   const [replayPhase,  setReplayPhase] = useState(null) // null | 'resetting' | 'sequencing' | 'done'
@@ -1202,10 +1205,7 @@ export default function DemoAgentWarRoom({ initialData, wasteResult, uploadResul
     if (uploadResult?.war_room) {
       setAgents(uploadResult.war_room)
     } else {
-      try {
-        const res = await getWarRoom()
-        setAgents(res.data.war_room)
-      } catch { /* war room reload failed silently */ }
+      setAgents(DEMO_AGENTS)
     }
     setLoading(false)
   }, [loading, uploadResult])

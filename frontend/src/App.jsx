@@ -245,7 +245,7 @@ export default function App() {
   const [dashData, setDashData]               = useState(null)
   const [waterData, setWaterData]             = useState(null)
   const [energyData, setEnergyData]           = useState(null)
-  const [warRoomData, setWarRoomData]         = useState(null)
+  const [, setWarRoomData]                   = useState(null)
   const [actionPlanData, setActionPlanData]   = useState(null)
   const [error, setError]                     = useState(null)
   const [toast, setToast]                     = useState(null)
@@ -875,7 +875,7 @@ export default function App() {
               {link.zone} · {link.date} · {link.basis} {link.limitation}
             </p>)}
             <a href="#action-plan" className="text-cyan-400">Review investigation and approval status</a>
-            </section> : <><p>Simulated campus · demonstration replay</p><DemoAgentWarRoom initialData={warRoomData} wasteResult={wasteResult} /></>}
+            </section> : <><p>Simulated campus · demonstration replay</p><DemoAgentWarRoom wasteResult={wasteResult} /></>}
 
           <div className="section-divider" />
           <ActionPlan inventory={wasteResult} uploadedRecovery={uploadResult?.decision?.recovery_priorities} data={actionPlanData} selectedBuilding={selectedBuilding} analysisId={uploadResult?.analysis_id} />

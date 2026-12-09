@@ -2,13 +2,10 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import DemoAgentWarRoom from '../components/DemoAgentWarRoom'
 
-const AGENTS = ['Water Leakage Agent', 'Energy Optimization Agent', 'Waste-to-Wealth Agent', 'Pollution & Impact Agent',
-  'RE:GEN Score Agent', 'Report Agent', 'Decision Engine Agent'].map(agent => ({ agent, status: 'active' }))
-
 vi.mock('../api', () => ({ getWarRoom: vi.fn(async () => ({ data: { war_room: [] } })) }))
 
 it('restores the original simulated war room: seven agents, labelled simulated, with rich reasoning and actions', () => {
-  render(<DemoAgentWarRoom initialData={AGENTS} wasteResult={null} />)
+  render(<DemoAgentWarRoom wasteResult={null} />)
   expect(screen.getByText(/7 autonomous agents/)).toBeVisible()
   expect(screen.getByText(/simulated smart-campus resource logs/)).toBeVisible()
   expect(screen.getByRole('button', { name: /Re-run Agents/ })).toBeVisible()
@@ -17,17 +14,26 @@ it('restores the original simulated war room: seven agents, labelled simulated, 
 })
 
 it('shows the original agent reasoning, impact, recommendation, confidence and urgency when an agent is selected', async () => {
-  render(<DemoAgentWarRoom initialData={AGENTS} wasteResult={null} />)
+  render(<DemoAgentWarRoom wasteResult={null} />)
   fireEvent.click(screen.getAllByRole('button').find(b => b.textContent.trim().startsWith('Water')))
   expect(await screen.findByText(/Flow rate exceeds normal baseline by 3\.2/)).toBeInTheDocument()
   expect(screen.getByText(/Est\. 1,420 L\/week hidden loss/)).toBeInTheDocument()
-  expect(screen.getByText(/Inspect ground-floor pipe fittings/)).toBeInTheDocument()
+  expect(screen.getByText('Detected 2 leakage event(s). 678.8L wasted. Severity: HIGH.')).toBeInTheDocument()
+  expect(screen.getByText(/Immediate physical inspection of night-flow pipes/)).toBeInTheDocument()
   expect(screen.getByText('HIGH')).toBeInTheDocument()
-  expect(screen.getByText('92%')).toBeInTheDocument()
+  expect(screen.getByText('89%')).toBeInTheDocument()
 })
 
 it('never presents upload results: ignores them and keeps the simulated scenario', async () => {
-  render(<DemoAgentWarRoom initialData={AGENTS} wasteResult={null} uploadResult={undefined} />)
+  render(<DemoAgentWarRoom wasteResult={null} />)
   fireEvent.click(screen.getAllByRole('button').find(b => b.textContent.trim().startsWith('Energy')))
   expect(await screen.findByText(/Occupancy sensor gap in main auditorium/)).toBeInTheDocument()
 })
+
+it('is independent of the live analysis endpoints: the war room data is the frozen original scenario', async () => {
+  const { getWarRoom } = await import('../api')
+  render(<DemoAgentWarRoom wasteResult={null} />)
+  fireEvent.click(screen.getByRole('button', { name: /Re-run Agents/ }))
+  await new Promise(resolve => setTimeout(resolve, 6000))
+  expect(getWarRoom).not.toHaveBeenCalled()
+}, 15000)
