@@ -5,7 +5,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from core.auth import Member, public_or_member, require_member
+from core.auth import Member, PUBLIC_TENANT, public_or_member, require_member
 from fastapi import Depends, Query, FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -132,7 +132,7 @@ async def database_error(request, exc):
 
 # Public routes: an Authorization header must not exempt them from the anonymous limit (waste inventory analysis optionally
 # reads a credential, but is open to anonymous callers).
-PUBLIC_ROUTES = re.compile(r"/(demo/waste|demo-data/[^/]+|analyze/(water|energy|waste/materials|waste/inventory)|dashboard/summary|agent-war-room"
+PUBLIC_ROUTES = re.compile(r"/(demo/waste|demo-data/[^/]+|analyze/(water|energy|waste/materials|waste/inventory|upload)|upload/validate|interpret/datasets|dashboard/summary|agent-war-room"
                            r"|generate/action-plan|system/architecture|actions/[^/]+/execute|passports/[^/]+|v1/interface|v1/provision)")
 
 
@@ -158,7 +158,7 @@ class RequestSizeLimit:
         limits = {"/upload/validate": 21 << 20, "/analyze/upload": 61 << 20, "/recovery/photos": 3 << 20}
         path = scope["path"]
         limit = limits.get(path, 3 << 20 if path.endswith("/import") else 256 << 10)
-        if path in limits or path.endswith("/import"):
+        if (path in limits or path.endswith("/import")) and path not in ("/upload/validate", "/analyze/upload"):
             try:
                 await require_member(Request(scope))
             except HTTPException as exc:
@@ -1021,7 +1021,7 @@ def _validate_preview(validator, frame, zone=None):
 @limiter.limit("10/minute")
 async def validate_upload(
     request: Request,
-    member: Member = Depends(require_member),
+    member: Member = Depends(public_or_member),
     file: UploadFile = File(...),
     column_mapping: str = Form("{}"),
     dataset_type: str = Form(...),   # "water" | "energy" | "fuel"
@@ -1084,7 +1084,7 @@ async def validate_upload(
 
 @app.post("/interpret/datasets", tags=["Interpret"], summary="Interpret uploaded dataset metadata")
 @limiter.limit("10/minute")
-def interpret_datasets(request: Request, body: DataInterpretRequest, member: Member = Depends(require_member)):
+def interpret_datasets(request: Request, body: DataInterpretRequest, member: Member = Depends(public_or_member)):
     """
     Produce an intelligent pre-analysis summary of the uploaded datasets.
     Facts and the quality note are deterministic. No AI provider is called.
@@ -1157,7 +1157,7 @@ def interpret_datasets(request: Request, body: DataInterpretRequest, member: Mem
 @limiter.limit("10/minute")
 async def analyze_upload(
     request: Request,
-    member: Member = Depends(require_member),
+    member: Member = Depends(public_or_member),
     progress = Depends(upload_events),
     org_name:           str  = Form("My Organization", min_length=1, max_length=256),
     org_type:           str  = Form("University", min_length=1, max_length=128),
@@ -1190,6 +1190,11 @@ async def analyze_upload(
     Any combination of datasets is accepted — missing datasets are skipped.
     Utility emissions require documented applicable factors.
     """
+    public = member.tenant == PUBLIC_TENANT
+    if public:      # anonymous analysis: tighter shared per-client limit, and nothing below is saved
+        from core import ratelimit
+        from core.auth import _shared
+        await _shared("anon-upload", ratelimit.client_ip(request), ratelimit.allowance("REGEN_ANON_UPLOADS_PER_MIN", 6))
     try:
         mappings = json.loads(column_mappings)
         if not isinstance(mappings, dict):
@@ -1658,6 +1663,13 @@ async def analyze_upload(
         "benchmark":         benchmark_result,
         "disclaimer":        get_disclaimer(),
     }
+
+    if public:      # processed in memory only: no dataset, analysis record, history entry or alert is stored
+        response["analysis_id"] = None
+        response["persisted"] = False
+        response["alert_sent"] = False
+        response["timings_ms"] = {**timing, "analysis_complete_ms": round((monotonic() - began) * 1000)}
+        return response
 
     try:
         analysis_id = save_run(

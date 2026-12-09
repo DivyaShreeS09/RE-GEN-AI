@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react'
-import { signIn, finishSignIn } from './api'
+import { finishSignIn, isSignedIn } from './api'
 import AnalysisErrorBoundary from './components/AnalysisErrorBoundary'
 import MeterZones from './components/MeterZones'
 import HeroSection from './components/HeroSection'
@@ -395,17 +395,18 @@ export default function App() {
     const uploadId = crypto.randomUUID()
     let active = true
     setUploadEvents([])
-    const poll = setInterval(async () => {
+    const tracked = isSignedIn()      // progress tracking is a signed-in feature; anonymous analysis keeps no record
+    const poll = tracked ? setInterval(async () => {
       try {
         const {data} = await readMission(uploadId)
         if (active && Array.isArray(data?.events)) {
           setUploadEvents(previous => data.events.length >= previous.length ? data.events : previous)
         }
       } catch { /* The upload identifier becomes readable after request validation. */ }
-    }, 1000)
+    }, 1000) : null
     try {
       const fd = new FormData()
-      fd.append('upload_mission_id', uploadId)
+      if (tracked) fd.append('upload_mission_id', uploadId)
       if (uploadState.orgName) fd.append('org_name', uploadState.orgName)
       if (uploadState.orgType) fd.append('org_type', uploadState.orgType)
       if (uploadState.timezone) fd.append('timezone', uploadState.timezone)
@@ -450,7 +451,7 @@ export default function App() {
 
       const res = await analyzeUpload(fd)
       const result = res.data
-      const completed = await readMission(uploadId).catch(() => null)
+      const completed = tracked ? await readMission(uploadId).catch(() => null) : null
       if (Array.isArray(completed?.data?.events)) setUploadEvents(completed.data.events)
 
       setMissionStep(MISSION_STEPS.length - 1)
@@ -537,8 +538,7 @@ export default function App() {
   const handlePickDemo   = useCallback(() => runScan(), [runScan])
   const handlePickUpload = useCallback(async () => {
     setShowModeSelector(false)
-    try { if (await signIn()) setShowUploadCenter(true) }
-    catch (err) { setError(err.message) }
+    setShowUploadCenter(true)       // public analysis: no account needed
   }, [])
 
   useEffect(() => {

@@ -37,3 +37,8 @@ it('is independent of the live analysis endpoints: the war room data is the froz
   await new Promise(resolve => setTimeout(resolve, 6000))
   expect(getWarRoom).not.toHaveBeenCalled()
 }, 15000)
+
+it('labels the historical demo findings, confidence values and outcomes as simulated, not live analysis', () => {
+  render(<DemoAgentWarRoom wasteResult={null} />)
+  expect(screen.getByText(/Simulated · historical demo findings, not current live analysis/)).toBeInTheDocument()
+})

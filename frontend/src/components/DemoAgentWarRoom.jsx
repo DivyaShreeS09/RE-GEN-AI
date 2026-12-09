@@ -1227,6 +1227,17 @@ export default function DemoAgentWarRoom({ wasteResult: analyzedWaste }) {
         '--warroom-core-y': '43%',
       }}
     >
+      {/* Simulated-data label: these findings, confidence values and outcomes are a historical demo scenario, not live analysis */}
+      <div style={{
+        position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 6, maxWidth: '92%',
+        display: 'inline-flex', alignItems: 'center', gap: 8, background: 'rgba(234,179,8,0.12)',
+        border: '1px solid rgba(234,179,8,0.45)', borderRadius: 8, padding: '5px 12px', textAlign: 'center',
+      }}>
+        <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#eab308', boxShadow: '0 0 6px #eab308', flexShrink: 0 }} />
+        <span style={{ color: '#eab308', fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+          Simulated · historical demo findings, not current live analysis
+        </span>
+      </div>
       {/* ── Background: provided war-room image + dark overlay ── */}
       <div style={{
         position: 'absolute', inset: 0, zIndex: 0,

@@ -399,3 +399,34 @@ def test_anonymous_public_analysis_needs_no_credential_and_reaches_no_private_da
     # Everything that is not public analysis still requires a member.
     assert anonymous.post("/analyze/waste", json={"waste_type": "paper", "quantity_kg": 1}).status_code == 401
     assert anonymous.get("/v1/sites").status_code == 401
+
+
+def test_anonymous_upload_analysis_is_processed_temporarily_and_nothing_is_stored(token_for):
+    """Public Upload Analysis: no sign-in, no saved dataset, run, history entry or audit record; private routes stay closed."""
+    from sqlalchemy import func, select
+    from sqlalchemy.orm import Session
+    from core.database import AnalysisRun, engine
+    anonymous = TestClient(app)
+    with Session(engine) as db:
+        before = db.scalar(select(func.count()).select_from(AnalysisRun))
+    water = b"timestamp,building_id,usage_liters\n" + b"".join(
+        b"2026-05-%02d %02d:00,BldgA,%d\n" % (day, hour, 40 if hour < 6 else 400) for day in range(1, 8) for hour in range(24))
+    checked = anonymous.post("/upload/validate", data={"dataset_type": "water"}, files={"file": ("water.csv", water, "text/csv")})
+    assert checked.status_code == 200, checked.text
+    response = anonymous.post("/analyze/upload", data={"org_name": "Anonymous Org", "org_type": "University", "manual_energy_kwh": 900},
+                              files={"water_file": ("water.csv", water, "text/csv")})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["analysis_id"] is None and body["persisted"] is False and body["water"]
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(AnalysisRun)) == before
+    assert anonymous.get("/history/Anonymous%20Org").status_code == 401           # nothing to read back without a member
+    assert anonymous.get("/report/anything/audit-record").status_code == 401
+    # Validation and limits still apply to anonymous callers.
+    assert anonymous.post("/analyze/upload", data={}, files={"water_file": ("water.csv", b"x" * (21 << 20), "text/csv")}).status_code == 413
+    assert anonymous.post("/analyze/upload", data={"column_mappings": "[1]"}).status_code == 422
+    assert anonymous.post("/upload/validate", data={"dataset_type": "water"}, files={"file": ("w.csv", b"not,a,table", "text/csv")}).status_code in (200, 422)
+    # A signed-in member is still saved under their own tenant and does not see the anonymous run.
+    member = TestClient(app, headers={"Authorization": token_for("upload-tenant")})
+    saved = member.post("/analyze/upload", data={"org_name": "Member Org", "manual_energy_kwh": 900})
+    assert saved.status_code == 200 and saved.json()["analysis_id"]

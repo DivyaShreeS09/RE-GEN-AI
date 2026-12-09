@@ -17,7 +17,7 @@ from agents.waste_agent import analyze_waste, normalize_waste_key
 from core.ai_client import call_ai, ai_status
 from core.execution_queue import InvestigationLease, LostLease, ExecutionJob
 from core.access import AccessRevoked, ensure_active, is_revoked
-from core.auth import Member, require_member, require_org_wide
+from core.auth import Member, PUBLIC_TENANT, public_or_member, require_member, require_org_wide
 from core.database import Base, engine, get_run_by_id, AccessAudit, log_access
 from dataclasses import replace
 
@@ -844,10 +844,10 @@ def mission(identifier: str, member: Member = Depends(require_member)):
         return current_snapshot(db, row, member)
 
 
-async def upload_events(upload_mission_id: uuid.UUID | None = Form(None), member: Member = Depends(require_member)):
-    """Publish milestones only after the corresponding upload agent returns."""
+async def upload_events(upload_mission_id: uuid.UUID | None = Form(None), member: Member = Depends(public_or_member)):
+    """Publish milestones only after the corresponding upload agent returns. Anonymous analysis is never tracked."""
     from starlette.concurrency import run_in_threadpool
-    if upload_mission_id is None:
+    if upload_mission_id is None or member.tenant == PUBLIC_TENANT:
         async def untracked(*args, **kwargs):
             return
         yield untracked

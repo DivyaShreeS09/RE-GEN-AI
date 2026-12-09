@@ -884,6 +884,9 @@ export default function UploadCenter({ onProceed, onBack }) {
             <p style={{ fontSize: 12, color: 'rgba(100,116,139,0.7)', margin: '4px 0 0', lineHeight: 1.5 }}>
               No dataset is mandatory — the platform analyses whatever you provide.
             </p>
+            <p style={{ fontSize: 12, color: 'rgba(100,116,139,0.7)', margin: '2px 0 0', lineHeight: 1.5 }}>
+              Public analysis: no account is needed. Your files are processed temporarily and are not saved.
+            </p>
           </div>
         </div>
 

@@ -242,7 +242,7 @@ LEGACY_ROUTES = {
                      "/recovery/collectives", "/recovery/guidance", "/recovery/services/{identifier}/review"],
     "reference": ["/postal/{pin}", "/recovery/directory/{pin}", "/recovery/opportunities", "/recovery/services",
                   "/recovery/services/{identifier}/publication", "/recovery/services/{identifier}/reports", "/recovery/photos"],
-    "stateless": ["/analyze/upload", "/analyze/waste", "/interpret/datasets", "/upload/validate"],
+    "stateless": ["/analyze/waste"],
 }
 V1_WITHOUT_AN_OBJECT = {"/v1/access-revocations", "/v1/control-policy", "/v1/devices", "/v1/facility-templates", "/v1/maintenance/run", "/v1/monitoring/alerts",
                         "/v1/monitoring/channels", "/v1/monitoring/health", "/v1/monitoring/notifications", "/v1/outcomes",
