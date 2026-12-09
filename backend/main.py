@@ -1,29 +1,33 @@
+import logging
 import sys
 import os
+import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 
 from core.auth import Member, require_member
 from fastapi import Depends, Query, FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal, Optional
 import io
 import json
-from slowapi import Limiter, _rate_limit_exceeded_handler
+import re
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.middleware import SlowAPIMiddleware
-from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
 _rate_limit_enabled = os.environ.get("RATELIMIT_ENABLED", "true").lower() != "false"
-limiter = Limiter(key_func=get_remote_address, config_filename=os.devnull if os.path.isfile(".env") else None, default_limits=["120/minute"])
+from core import ratelimit
+from core.ratelimit import is_secure, limiter
+from fastapi.concurrency import run_in_threadpool
 # SlowAPI returns the raw environment string for RATELIMIT_ENABLED.
 limiter.enabled = _rate_limit_enabled or os.getenv("REGEN_ENV") == "production"
 
 from agents.waste_agent import analyze_waste, analyze_waste_batch, get_kb_materials_list
-from agents.water_agent import analyze_water, WATER_COST_PER_LITER
-from agents.energy_agent import analyze_energy, ELECTRICITY_COST_PER_KWH
+from agents.water_agent import analyze_water
+from agents.energy_agent import analyze_energy
 from agents.impact_agent import analyze_impact
 from agents.decision_agent import generate_decisions
 from agents.regen_score_agent import compute_regen_score
@@ -36,7 +40,7 @@ from core.alerting import send_alert
 from core.device_control import execute_action
 from core.ai_client import ai_status
 from core.data_processor import (
-    validate_water_df, validate_energy_df, validate_fuel_df,
+    validate_water_df, validate_energy_df, validate_fuel_df, check_zone,
     build_water_df_from_manual, build_energy_df_from_manual,
     compute_coverage, skipped_water_result, skipped_energy_result,
     detect_analysis_level,
@@ -68,6 +72,15 @@ app = FastAPI(
 
 from core.recovery import router as recovery_router, upload_events
 from core.telemetry import router as telemetry_router
+from core.facility import router as facility_router
+from core.hardware import router as hardware_router
+from core.intelligence import router as intelligence_router
+from core.agent_safety import router as explain_router
+from core.reports import router as reports_router
+from core.access import router as access_router
+from core.monitoring import router as monitoring_router
+from core.workorders import router as workorders_router
+from core.insights import router as insights_router
 from core.schema import require_schema, upgrade
 
 if os.getenv("REGEN_ENV") == "production":
@@ -78,6 +91,15 @@ else:
     upgrade()
 app.include_router(recovery_router)
 app.include_router(telemetry_router)
+app.include_router(facility_router)
+app.include_router(hardware_router)
+app.include_router(intelligence_router)
+app.include_router(explain_router)
+app.include_router(reports_router)
+app.include_router(access_router)
+app.include_router(monitoring_router)
+app.include_router(workorders_router)
+app.include_router(insights_router)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -100,8 +122,17 @@ from sqlalchemy.exc import OperationalError
 async def database_error(request, exc):
     code = getattr(exc.orig, "sqlite_errorname", "") or getattr(exc.orig, "sqlstate", "")
     if code in ("SQLITE_BUSY", "SQLITE_BUSY_SNAPSHOT", "SQLITE_LOCKED", "40001", "40P01"):
+        path = request.url.path
+        if path.startswith("/v1/devices/") and path.endswith(("/telemetry", "/heartbeat")):
+            # A device must retry the identical batch. 409 would tell it the batch can never be accepted.
+            return JSONResponse({"detail": "Busy. Retry the same request."}, status_code=503, headers={"Retry-After": "2"})
         return JSONResponse({"detail": "Concurrent update. Refresh and retry."}, status_code=409)
     return JSONResponse({"detail": "Storage temporarily unavailable."}, status_code=503)
+
+
+# Routes that never read a member credential, so an Authorization header must not exempt them from the anonymous limit.
+PUBLIC_ROUTES = re.compile(r"/(demo/waste|demo-data/[^/]+|analyze/(water|energy|waste/materials)|dashboard/summary|agent-war-room"
+                           r"|generate/action-plan|system/architecture|actions/[^/]+/execute|passports/[^/]+|v1/interface|v1/provision)")
 
 
 class RequestSizeLimit:
@@ -109,9 +140,17 @@ class RequestSizeLimit:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and os.getenv("REGEN_ENV") == "production" and scope["scheme"] != "https" and not (
-                scope["method"] == "GET" and scope["path"] in ("/health", "/ready")):
+        if scope["type"] == "http" and os.getenv("REGEN_ENV") == "production" and not is_secure(scope) and not (
+                scope["method"] == "GET" and scope["path"] in ("/health", "/ready", "/metrics")):
             return await JSONResponse({"detail": "HTTPS required."}, status_code=400)(scope, receive, send)
+        if (scope["type"] == "http" and scope["method"] != "OPTIONS" and ratelimit.enforced()
+                and scope["path"] not in ("/health", "/ready", "/metrics")
+                and (PUBLIC_ROUTES.fullmatch(scope["path"]) or not any(name == b"authorization" for name, _ in scope["headers"]))):
+            try:                                   # shared limit for clients that present no credential, and for public routes
+                await run_in_threadpool(ratelimit.shared_hit, "anon", ratelimit.client_ip(Request(scope)),
+                                        ratelimit.allowance("REGEN_ANON_REQUESTS_PER_MIN", 120))
+            except HTTPException as exc:
+                return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)(scope, receive, send)
         if scope["type"] != "http" or scope["method"] != "POST":
             return await self.app(scope, receive, send)
         # Check before multipart parsing. Content-Length is optional and untrusted.
@@ -153,6 +192,51 @@ class RequestSizeLimit:
 
 app.add_middleware(RequestSizeLimit)
 app.add_middleware(SlowAPIMiddleware)
+
+
+from core import observability
+
+observability.configure_logging()
+_access_log = logging.getLogger("regen.access")
+
+
+@app.middleware("http")
+async def observe(request, call_next):
+    started = time.monotonic()
+    rid = observability.request_id(request.headers.get("X-Request-ID"))
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+    except Exception:
+        _access_log.exception("Unhandled error", extra=dict(request_id=rid, method=request.method, path=request.url.path))
+        raise
+    finally:
+        elapsed = time.monotonic() - started
+        route = getattr(request.scope.get("route"), "path", None) or "unmatched"
+        observability.metrics.observe(request.method, route, status, elapsed)
+        _access_log.info("request", extra=dict(request_id=rid, method=request.method, path=route, status=status, duration_ms=round(elapsed * 1000)))
+    response.headers["X-Request-ID"] = rid
+    for name, value in observability.security_headers(os.getenv("REGEN_ENV") == "production").items():
+        response.headers.setdefault(name, value)
+    if request.url.path.startswith("/v1/") or request.url.path.startswith("/devices"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics(request: Request):
+    """Operator metrics. Disabled unless REGEN_METRICS_TOKEN is set; compared in constant time."""
+    import hmac
+    expected = os.getenv("REGEN_METRICS_TOKEN", "")
+    supplied = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    if not expected or len(expected) < 24 or not hmac.compare_digest(supplied.encode(), expected.encode()):
+        raise HTTPException(404, "Not found.")
+    try:
+        gauges = observability.operational_gauges()
+    except Exception:
+        gauges = {}
+    return Response(observability.metrics.render(gauges), media_type="text/plain; version=0.0.4")
 
 
 @app.middleware("http")
@@ -259,7 +343,7 @@ def health_check():
 @app.get("/system/architecture", tags=["System"], summary="System architecture disclosure")
 def system_architecture():
     """
-    Machine-readable disclosure of which agents are deterministic Python vs Gemini-narrated.
+    Machine-readable disclosure of which agents are deterministic Python vs model-narrated.
     Intended for technical reviewers and judges who want to verify claims without reading source.
     """
     return {
@@ -752,12 +836,17 @@ def analyze_energy_endpoint():
     return {**analyze_energy(), "evidence_type":"demo"}
 
 
+def demo_impact(water, energy, waste_value=0):
+    return analyze_impact(water["total_wasted_liters"], energy["total_wasted_kwh"], waste_value, weekly_demo=True,
+                          period_days=water["reporting_days"])
+
+
 @app.get("/dashboard/summary", tags=["Demo"], summary="Full dashboard summary (demo data)")
 def dashboard_summary():
     water  = analyze_water()
     energy = analyze_energy()
 
-    impact   = analyze_impact(water["total_wasted_liters"], energy["total_wasted_kwh"], 0, weekly_demo=True)
+    impact   = demo_impact(water, energy)
     decision = generate_decisions(water, energy)
     regen    = compute_regen_score(water, energy, impact, decision)
     report   = generate_report(water, energy, impact, decision, regen)
@@ -795,7 +884,7 @@ def dashboard_summary():
 def agent_war_room(request: Request):
     water  = analyze_water()
     energy = analyze_energy()
-    impact   = analyze_impact(water["total_wasted_liters"], energy["total_wasted_kwh"], 0, weekly_demo=True)
+    impact   = demo_impact(water, energy)
     decision = generate_decisions(water, energy)
     regen    = compute_regen_score(water, energy, impact, decision)
     report   = generate_report(water, energy, impact, decision, regen)
@@ -815,23 +904,23 @@ def agent_war_room(request: Request):
                 "agent":          "Water Leakage Agent",
                 "icon":           "💧",
                 "status":         "active",
-                "finding":        f"Detected {len(water['anomaly_events'])} leakage event(s). "
-                                  f"{water['total_wasted_liters']}L wasted. Severity: {water['severity'].upper()}.",
+                "finding":        f"{len(water['anomaly_events'])} episode(s) above the contextual baseline, "
+                                  f"{water['total_wasted_liters']} L above it. For staff inspection; cause not established.",
                 "confidence":     water["confidence"],
                 "recommendation": water["recommendations"][0] if water["recommendations"] else "Monitor water usage.",
                 "severity":       water["severity"],
-                "key_metric":     f"{water['total_wasted_liters']} L lost",
+                "key_metric":     f"{water['total_wasted_liters']} L above baseline",
             },
             {
                 "agent":          "Energy Optimization Agent",
                 "icon":           "⚡",
                 "status":         "active",
-                "finding":        f"Detected {len(energy['anomaly_events'])} after-hours waste event(s). "
-                                  f"{energy['total_wasted_kwh']} kWh wasted. Severity: {energy['severity'].upper()}.",
+                "finding":        f"{len(energy['anomaly_events'])} episode(s) above the contextual baseline, "
+                                  f"{energy['total_wasted_kwh']} kWh above it. For staff review; cause not established.",
                 "confidence":     energy["confidence"],
                 "recommendation": energy["recommendations"][0] if energy["recommendations"] else "Monitor energy usage.",
                 "severity":       energy["severity"],
-                "key_metric":     f"{energy['total_wasted_kwh']} kWh wasted",
+                "key_metric":     f"{energy['total_wasted_kwh']} kWh above baseline",
             },
             {
                 "agent":          "Pollution & Impact Agent",
@@ -846,7 +935,7 @@ def agent_war_room(request: Request):
             },
             {
                 "agent":          "Decision Engine Agent",
-                "icon":           "ðŸ§ ",
+                "icon":           "🧠",
                 "status":         "active",
                 "finding":        f"Ranked {decision['total_actions']} priority actions. "
                                   f"Top priority: {decision['ranked_actions'][0]['domain'] if decision['ranked_actions'] else 'N/A'}.",
@@ -857,7 +946,7 @@ def agent_war_room(request: Request):
             },
             {
                 "agent":          "RE:GEN Score Agent",
-                "icon":           "ðŸ†",
+                "icon":           "🏆",
                 "status":         "active",
                 "finding":        f"Current score: {regen['before_score']}/100 ({regen['current_rating']}). "
                                   f"Post-action target: {regen['after_score']}/100 ({regen['target_rating']}).",
@@ -897,7 +986,7 @@ def generate_action_plan(request: Request, body: ActionPlanRequest):
     if waste and waste.get("estimated_recovery"):
         waste_value = waste["estimated_recovery"].get("max_inr", 0)
 
-    impact   = analyze_impact(water["total_wasted_liters"], energy["total_wasted_kwh"], waste_value, weekly_demo=True)
+    impact   = demo_impact(water, energy, waste_value)
     decision = generate_decisions(water, energy, waste)
     regen    = compute_regen_score(water, energy, impact, decision, waste)
     report   = generate_report(water, energy, impact, decision, regen, waste)
@@ -911,9 +1000,17 @@ def generate_action_plan(request: Request, body: ActionPlanRequest):
 
 # ── Upload: validate a single file ─────────────────────────────────────────
 
-def _validate_preview(validator, frame):
+def _zone_field(value):
+    """The IANA time zone a file's local dates and hours are read in (default: India Standard Time)."""
     try:
-        return validator(frame)
+        return check_zone(value)
+    except ValueError:
+        raise HTTPException(422, "Unknown time zone. Use an IANA name such as Asia/Kolkata, UTC or America/New_York.")
+
+
+def _validate_preview(validator, frame, zone=None):
+    try:
+        return validator(frame) if zone is None else validator(frame, zone=zone)
     except ValueError:
         raise HTTPException(422, "Ambiguous or invalid input. Map the required columns and retry.")
 
@@ -926,6 +1023,7 @@ async def validate_upload(
     file: UploadFile = File(...),
     column_mapping: str = Form("{}"),
     dataset_type: str = Form(...),   # "water" | "energy" | "fuel"
+    timezone: Optional[str] = Form(None, max_length=64),
 ):
     """
     Validate an uploaded CSV or Excel file.
@@ -944,10 +1042,11 @@ async def validate_upload(
     except Exception:
         raise HTTPException(422, "Invalid or unsupported file.")
 
+    zone = _zone_field(timezone)
     if dataset_type == "water":
-        _, info = _validate_preview(validate_water_df, raw_df)
+        _, info = _validate_preview(validate_water_df, raw_df, zone)
     elif dataset_type == "energy":
-        _, info = _validate_preview(validate_energy_df, raw_df)
+        _, info = _validate_preview(validate_energy_df, raw_df, zone)
     elif dataset_type == "fuel":
         _, info = _validate_preview(validate_fuel_df, raw_df)
     else:
@@ -986,7 +1085,7 @@ async def validate_upload(
 def interpret_datasets(request: Request, body: DataInterpretRequest, member: Member = Depends(require_member)):
     """
     Produce an intelligent pre-analysis summary of the uploaded datasets.
-    Deterministic facts are always returned. Gemini adds a quality note when available.
+    Facts and the quality note are deterministic. No AI provider is called.
     """
     facts = []
     all_warnings = []
@@ -1061,6 +1160,7 @@ async def analyze_upload(
     org_name:           str  = Form("My Organization", min_length=1, max_length=256),
     org_type:           str  = Form("University", min_length=1, max_length=128),
     column_mappings:    str = Form("{}"),
+    timezone:           Optional[str] = Form(None, max_length=64),
     water_inr_per_litre: Optional[float] = Form(None, ge=0, le=100000, allow_inf_nan=False),
     energy_inr_per_kwh: Optional[float] = Form(None, ge=0, le=100000, allow_inf_nan=False),
     tariff_reference: Optional[str] = Form(None, min_length=1, max_length=160),
@@ -1109,9 +1209,11 @@ async def analyze_upload(
     timing = {}
     began = monotonic()
 
+    file_zone = _zone_field(timezone)
+
     def analyze_resource(content, filename, domain, validate, analyze):
         raw = _parse_bytes(content, filename, mappings.get(domain))
-        frame, info = validate(raw)
+        frame, info = validate(raw, zone=file_zone)
         if not info["valid"]:
             raise HTTPException(422, f"{domain.title()} file errors: {info['errors']}")
         level = detect_analysis_level(frame, is_manual=False)
@@ -1472,7 +1574,7 @@ async def analyze_upload(
         },
         {
             "agent":      "Decision Engine Agent",
-            "icon":       "ðŸ§ ",
+            "icon":       "🧠",
             "status":     "active",
             "finding":    f"Ranked {decision['total_actions']} proposed actions for staff review.",
             "reasoning":  (
@@ -1486,7 +1588,7 @@ async def analyze_upload(
         },
         {
             "agent":      "RE:GEN Score Agent",
-            "icon":       "ðŸ†",
+            "icon":       "🏆",
             "status":     "active",
             "finding":    f"Indicative historical score: {regen['before_score']}/100.",
             "reasoning":  (
@@ -1558,6 +1660,7 @@ async def analyze_upload(
     try:
         analysis_id = save_run(
             tenant=member.tenant,
+            creator=member.subject,
             org_name=org_name,
             org_type=org_type,
             coverage_pct=coverage.get("data_coverage_pct", 0),
@@ -1581,7 +1684,7 @@ async def analyze_upload(
         raise HTTPException(503, "Analysis could not be saved.")
 
     try:
-        alert_sent = (os.getenv("REGEN_ALERT_TENANT") == member.tenant and member.role == "admin" and
+        alert_sent = (os.getenv("REGEN_ALERT_TENANT") == member.tenant and member.role == "admin" and member.sites is None and
                       request.headers.get("X-Alert-Consent") == "yes" and
                       send_alert(effective_water, effective_energy, org_name, response.get("analysis_id")))
         response["alert_sent"] = alert_sent
@@ -1599,7 +1702,7 @@ async def analyze_upload(
 def remove_analysis(analysis_id: int, member: Member = Depends(require_member)):
     if member.role != "admin":
         raise HTTPException(403, "Administrator required.")
-    if not delete_run(analysis_id, member.tenant, member.subject):
+    if not delete_run(analysis_id, member.tenant, member.subject, creator=member.own_only):
         raise HTTPException(404, "Run unavailable.")
     return {"deleted": True}
 
@@ -1608,13 +1711,13 @@ def remove_analysis(analysis_id: int, member: Member = Depends(require_member)):
 def analysis_history(org_name: str, member: Member = Depends(require_member), limit: int = Query(20, ge=1, le=100)):
     """Return the last N analysis runs for the given org_name, newest first."""
     log_access(member.tenant, member.subject, "history")
-    return {"org_name": org_name, "runs": get_history(org_name, limit, tenant=member.tenant)}
+    return {"org_name": org_name, "runs": get_history(org_name, limit, tenant=member.tenant, creator=member.own_only)}
 
 
 @app.get("/report/{analysis_id}/audit-record", tags=["Audit"], summary="JSON audit record for an analysis run")
 def get_audit_record(analysis_id: int, member: Member = Depends(require_member)):
     log_access(member.tenant, member.subject, "audit_record", analysis_id)
-    run = get_run_by_id(analysis_id, tenant=member.tenant)
+    run = get_run_by_id(analysis_id, tenant=member.tenant, creator=member.own_only)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Analysis run {analysis_id} not found")
     return build_audit_record(run)
@@ -1623,7 +1726,7 @@ def get_audit_record(analysis_id: int, member: Member = Depends(require_member))
 @app.get("/report/{analysis_id}/audit-record.pdf", tags=["Audit"], summary="PDF audit record for an analysis run")
 def get_audit_record_pdf(analysis_id: int, member: Member = Depends(require_member)):
     log_access(member.tenant, member.subject, "audit_record", analysis_id)
-    run = get_run_by_id(analysis_id, tenant=member.tenant)
+    run = get_run_by_id(analysis_id, tenant=member.tenant, creator=member.own_only)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Analysis run {analysis_id} not found")
     record = build_audit_record(run)
@@ -1654,8 +1757,8 @@ def download_demo_data(dataset_type: str):
     Supported: water, energy, waste_kb (JSON), fuel, occupancy.
     """
     file_map = {
-        "water":     ("water_usage.csv",        "text/csv"),
-        "energy":    ("energy_usage.csv",        "text/csv"),
+        "water":     ("demo_water.csv",         "text/csv"),
+        "energy":    ("demo_energy.csv",        "text/csv"),
         "fuel":      ("fuel_usage.csv",          "text/csv"),
         "occupancy": ("occupancy.csv",           "text/csv"),
     }

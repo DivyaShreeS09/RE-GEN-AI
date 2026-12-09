@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 from agents.waste_agent import analyze_waste, normalize_waste_key
 from core.ai_client import call_ai, ai_status
 from core.execution_queue import InvestigationLease, LostLease, ExecutionJob
-from core.auth import Member, require_member
-from core.database import Base, engine, get_run_by_id, AccessAudit
+from core.access import AccessRevoked, ensure_active, is_revoked
+from core.auth import Member, require_member, require_org_wide
+from core.database import Base, engine, get_run_by_id, AccessAudit, log_access
+from dataclasses import replace
 
 router = APIRouter(tags=["Recovery"])
 Pin = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{5}$")]
@@ -50,6 +52,7 @@ class Batch(Input):
     collective_consent: bool = False
     collection_date: date | None = None
     supply_expires: AwareDatetime | None = None
+    site_id: Annotated[str, StringConstraints(min_length=32, max_length=32)] | None = None
 
 
 class Service(Input):
@@ -157,9 +160,31 @@ def admin(member):
         raise HTTPException(403, "Authorized facility administrator required.")
 
 
+def organization_admin(member):
+    admin(member)
+    require_org_wide(member)
+
+
+def visible(member, row):
+    """A site mission follows site membership. One without a site belongs to its recorded creator; organization-wide
+    access sees all. Legacy rows with no recorded creator, and missions over legacy meters, are organization-wide only."""
+    if not isinstance(member, Member) or member.sites is None:       # a worker lease is bound to its one mission
+        return True
+    if row.inputs.get("site_id"):
+        return member.can(row.inputs["site_id"])
+    return not row.inputs.get("device_id") and row.result.get("owner") == member.subject
+
+
+def photo_visible(db, identifier, member):
+    """Whether a mission this member may see uses the photo; None when no mission uses it yet."""
+    rows = db.scalars(select(Mission).where(Mission.tenant == member.tenant,
+                      Mission.inputs["photo_id"].as_string() == identifier)).all()
+    return any(visible(member, row) for row in rows) if rows else None
+
+
 def owned(db, table, identifier, member):
     row = db.scalar(select(table).where(table.id == identifier, table.tenant == member.tenant))
-    if row is None:
+    if row is None or (table is Mission and not visible(member, row)):
         raise HTTPException(404, "Record unavailable.")
     return row
 
@@ -193,6 +218,8 @@ def inspect_photo(identifier: str, member: Member = Depends(require_member)):
     from fastapi.responses import Response
     with Session(engine) as db:
         row = owned(db, MaterialPhoto, identifier, member)
+        if member.sites is not None and not photo_visible(db, identifier, member):
+            raise HTTPException(404, "Record unavailable.")
         jpeg = row.jpeg
         db.add(AccessAudit(tenant=member.tenant, subject=member.subject, action="view_material_photo"))
         db.commit()
@@ -208,7 +235,7 @@ class Guidance(Input):
 
 @router.post("/recovery/guidance")
 def approve_guidance(body: Guidance, member: Member = Depends(require_member)):
-    admin(member)
+    organization_admin(member)
     if body.expires <= now():
         raise HTTPException(422, "Current source review required.")
     with Session(engine) as db:
@@ -244,7 +271,7 @@ class Review(Input):
 
 @router.post("/recovery/services/{identifier}/review")
 def review_service(identifier: str, body: Review, member: Member = Depends(require_member)):
-    admin(member)
+    organization_admin(member)
     with Session(engine) as db:
         row = owned(db, Directory, identifier, member)
         if body.decision == "verified" and (row.audit[0]["by"] == member.subject or
@@ -264,7 +291,7 @@ def review_service(identifier: str, body: Review, member: Member = Depends(requi
 
 @router.get("/recovery/services")
 def manage_services(member: Member = Depends(require_member)):
-    admin(member)
+    organization_admin(member)
 
     with Session(engine) as db:
         rows = db.scalars(
@@ -360,7 +387,7 @@ def withdraw_publication(identifier: str, member: Member = Depends(require_membe
     with Session(engine) as db:
         row = owned(db, Directory, identifier, member)
         if row.audit[0]["by"] != member.subject:
-            admin(member)
+            organization_admin(member)
         row.details = {**row.details, "publication_consent":False, "publication_ref":None}
         row.audit = [*row.audit, event("Directory", "publication_withdrawn", by=member.subject)]
         db.commit()
@@ -436,7 +463,7 @@ def _apply_clarify_material(identifier: str, body: Clarification, member: Member
         row = owned(db, Mission, identifier, member)
         digest = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
         if row.events[-1].get("request_hash") == digest and row.events[-1].get("by") == member.subject:
-            return current_snapshot(db, row)
+            return current_snapshot(db, row, member)
         if row.state != "manual_review" or row.version != body.version:
             raise HTTPException(409, "Refresh the open material review.")
         batch = Batch(**row.inputs)
@@ -471,7 +498,7 @@ def _apply_clarify_material(identifier: str, body: Clarification, member: Member
                 item.request_id = uuid.UUID(child_id)
                 children.append(Mission(id=child_id, tenant=row.tenant, request_id=child_id, inputs=item.model_dump(mode="json"),
                                state=next_state, events=trace, result={"options":matches, "classification":review,
-                               "inventory_id":row.id}))
+                               "inventory_id":row.id, "owner":row.result.get("owner")}))
                 result["lots"].append({"id":child_id, **lot.model_dump()})
                 state = "inventory_split"
         events.append(event("Waste-to-Wealth Agent", "clarification_recorded", state=state, by=member.subject,
@@ -482,7 +509,7 @@ def _apply_clarify_material(identifier: str, body: Clarification, member: Member
             raise HTTPException(409, "Concurrent material review.")
         db.add_all(children)
         db.commit()
-        return current_snapshot(db, row)
+        return current_snapshot(db, row, member)
 
 
 def compatible_lots(first, other):
@@ -716,14 +743,17 @@ def options(db, tenant, batch, excluded=(), *, reviewed=False, collective_only=F
     return "needs_evidence", [], "No verified match. Staff can register demand or request partner review."
 
 
-def snapshot(row):
-    return dict(id=row.id, state=row.state, version=row.version, inputs=row.inputs, events=row.events,
+def snapshot(row, member=None):
+    events = row.events
+    if isinstance(member, Member) and member.sites is not None:   # collective pairings name other batches in the organization
+        events = [{k: v for k, v in entry.items() if k != "candidates"} for entry in events]
+    return dict(id=row.id, state=row.state, version=row.version, inputs=row.inputs, events=events,
                 recorded_inference_attempts=max(recorded_recovery_attempts(row.events), row.result.get("inference_attempts", 0)),
                 result=row.result, passport=row.passport)
 
 
-def current_snapshot(db, row):
-    response = snapshot(row)
+def current_snapshot(db, row, member=None):
+    response = snapshot(row, member)
     if row.state == "awaiting_approval" and row.inputs.get("kind") != "analysis":
         _, current, _ = options(db, row.tenant, Batch(**row.inputs), row.result.get("excluded", []),
                                 reviewed=bool(row.result.get("classification")), collective_only=bool(row.result.get("sources")))
@@ -755,13 +785,18 @@ def _apply_create_mission(body: Batch, member: Member):
     values = body.model_dump(mode="json")
     with Session(engine) as db:
         prior = select(Mission).where(Mission.tenant == member.tenant, Mission.request_id == str(body.request_id))
+        if body.site_id:
+            from core.facility import owned_site
+            owned_site(db, body.site_id, member)
         row = db.scalar(prior)
         if row is None:
             if body.photo_id:
                 owned(db, MaterialPhoto, str(body.photo_id), member)
+                if photo_visible(db, str(body.photo_id), member) is False:
+                    raise HTTPException(404, "Record unavailable.")
             trace = []
             state, matches, reason = options(db, member.tenant, body, trace=trace)
-            result = {"options": matches}
+            result = {"options": matches, "owner": member.subject}
             if state == "manual_review":
                 before = ai_status()["attempts"]
                 result["clarification"] = material_question(body, reason)
@@ -781,19 +816,20 @@ def _apply_create_mission(body: Batch, member: Member):
                 row = db.scalar(prior)
                 if row is None:
                     raise
-        if row.inputs.get("kind"):
+        if row.inputs.get("kind") or not visible(member, row):
             raise HTTPException(409, "Request identifier belongs to a different mission.")
         original = Batch.model_validate(row.result.get("original_inputs", row.inputs)).model_dump(mode="json")
         if original != values:
             raise HTTPException(409, "Request identifier already used for different inputs.")
-        return current_snapshot(db, row)
+        return current_snapshot(db, row, member)
 
 
 @router.get("/missions")
 def open_material_missions(member: Member = Depends(require_member)):
     with Session(engine) as db:
         rows = db.scalars(select(Mission).where(Mission.tenant == member.tenant,
-                          Mission.state.in_(["needs_evidence","awaiting_approval","manual_review","approved"])).limit(200))
+                          Mission.state.in_(["needs_evidence","awaiting_approval","manual_review","approved"])).limit(5000))
+        rows = [row for row in rows if visible(member, row)][:200]
         return [{"id": row.id, "state": row.state, "material": row.inputs["material"],
                  "canonical_material": normalize_waste_key(row.inputs["material"]),
                  **{key: row.inputs.get(key) for key in ("condition", "service_pin", "collection_date",
@@ -805,7 +841,7 @@ def open_material_missions(member: Member = Depends(require_member)):
 def mission(identifier: str, member: Member = Depends(require_member)):
     with Session(engine) as db:
         row = owned(db, Mission, identifier, member)
-        return current_snapshot(db, row)
+        return current_snapshot(db, row, member)
 
 
 async def upload_events(upload_mission_id: uuid.UUID | None = Form(None), member: Member = Depends(require_member)):
@@ -819,7 +855,7 @@ async def upload_events(upload_mission_id: uuid.UUID | None = Form(None), member
     identifier = str(upload_mission_id)
     with Session(engine) as db:
         db.add(Mission(id=identifier, tenant=member.tenant, request_id=identifier, inputs={"kind":"upload"},
-                       result={"options":[]}, state="processing",
+                       result={"options":[], "owner":member.subject}, state="processing",
                        events=[event("Decision Engine Agent","upload_received")]))
         try:
             db.commit()
@@ -860,7 +896,7 @@ _ANALYSIS_TOOLS = {"water": ("Water Leakage Agent", "total_wasted_liters", "L"),
 
 @router.post("/analysis-missions")
 def analysis_mission(body: AnalysisGoal, member: Member = Depends(require_member)):
-    run = get_run_by_id(body.analysis_id, tenant=member.tenant)
+    run = get_run_by_id(body.analysis_id, tenant=member.tenant, creator=member.own_only)
     if run is None:
         raise HTTPException(404, "Analysis unavailable.")
     inputs = {"kind": "analysis", **body.model_dump(mode="json")}
@@ -873,13 +909,14 @@ def analysis_mission(body: AnalysisGoal, member: Member = Depends(require_member
             plan.sort(key=lambda key: not bool((payload.get(key) or {}).get("anomaly_detection_available")))
             if body.device_id:
                 from core.telemetry import Device
+                require_org_wide(member)                     # legacy meters belong to no site
                 device = owned(db, Device, body.device_id, member)
                 domain = "water" if device.configuration["metric"] == "water_counter" else "energy"
                 if domain not in plan:
                     raise HTTPException(422, "Registered meter does not measure the requested domain.")
                 plan.insert(0, "meter")
             row = Mission(id=str(uuid.uuid4()), tenant=member.tenant, inputs=inputs, request_id=str(body.request_id),
-                          state="planned", result={"pending": plan, "findings": [], "attempts": {}, "options": []},
+                          state="planned", result={"pending": plan, "findings": [], "attempts": {}, "options": [], "owner": member.subject},
                           events=[event("Decision Engine Agent", "planned", tools=plan, analysis_id=body.analysis_id),
                                   *[event(meta[0], "skipped", reason="Outside requested goal.")
                                     for key, meta in _ANALYSIS_TOOLS.items() if key not in plan]])
@@ -891,7 +928,7 @@ def analysis_mission(body: AnalysisGoal, member: Member = Depends(require_member
                 row = db.scalar(query)
                 if row is None:
                     raise
-        if {"device_id":None, **row.inputs} != inputs:
+        if not visible(member, row) or {"device_id":None, **row.inputs} != inputs:
             raise HTTPException(409, "Request identifier already used for different inputs.")
         return snapshot(row)
 
@@ -984,14 +1021,17 @@ def _apply_analysis_step(identifier: str, body: AnalysisStep, member: Member | I
             raise HTTPException(409, "Mission unavailable for this step.")
         result = dict(row.result)
         agent = "Decision Engine Agent"
-        evidence = {"analysis_id": row.inputs["analysis_id"]}
+        site_id = row.inputs.get("site_id")                    # a facility investigation over frozen site evidence
+        evidence = {"site_id": site_id} if site_id else {"analysis_id": row.inputs["analysis_id"]}
         if body.action == "cancel":
             state, reason = "cancelled", "Staff cancelled the mission."
         elif (body.action == "advance" and row.state in ("planned","in_progress")
               and now() - datetime.fromisoformat(row.events[0]["at"]) > timedelta(days=1)):
             state, reason = "no_feasible_action", "Analysis evidence review expired. Start a fresh assessment."
+        elif body.action == "advance" and row.state in ("planned", "in_progress") and site_id:
+            from core.insights import investigation_step
+            agent, reason, state = investigation_step(result, evidence)
         elif body.action == "advance" and row.state in ("planned", "in_progress"):
-            import os
             from core.agent_planner import (
                 PlanningContext,
                 ToolCandidate,
@@ -1155,7 +1195,15 @@ def _apply_analysis_step(identifier: str, body: AnalysisStep, member: Member | I
             state, reason = "awaiting_verification", "Facility administrator approved a staff inspection."
         elif body.action == "verify" and row.state == "awaiting_verification" and body.evidence_ref:
             admin(member)
-            if body.work_order_id:
+            if body.work_order_id and site_id:
+                from core.workorders import WorkOrder as SiteOrder
+                order = db.scalar(select(SiteOrder).where(SiteOrder.id == body.work_order_id, SiteOrder.tenant == member.tenant,
+                                                          SiteOrder.site_id == site_id))
+                if order is None or not order.verification:
+                    raise HTTPException(409, "Require a measured, verified work order of this site.")
+                result["measured_outcome"] = {"work_order_id": order.id, "difference": order.verification["saved_per_day"],
+                                              "unit": order.verification["unit"] + " per day"}
+            elif body.work_order_id:
                 from core.telemetry import WorkOrder
                 order = owned(db, WorkOrder, body.work_order_id, member)
                 if not order.result or order.device != row.inputs.get("device_id"):
@@ -1203,7 +1251,7 @@ def _apply_transition(identifier: str, body: Transition, member: Member):
         row = owned(db, Mission, identifier, member)
         digest = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
         if row.events[-1].get("request_hash") == digest and row.events[-1].get("by") == member.subject:
-            return current_snapshot(db, row)
+            return current_snapshot(db, row, member)
         if row.state in ("cancelled", "no_feasible_action", "handover_confirmed", "grouped", "inventory_split", "professional_review") or row.version != body.version:
             raise HTTPException(409, "Mission state has changed.")
         if row.inputs.get("kind"):
@@ -1290,7 +1338,7 @@ def _apply_transition(identifier: str, body: Transition, member: Member):
         if changed.rowcount != 1:
             raise HTTPException(409, "Concurrent mission update.")
         db.commit()
-        return snapshot(row)
+        return snapshot(row, member)
 
 
 @router.get("/passports/{token}")
@@ -1308,7 +1356,7 @@ class Collective(Input):
 
 @router.post("/recovery/collectives")
 def aggregate(body: Collective, member: Member = Depends(require_member)):
-    admin(member)
+    organization_admin(member)                       # a collective spans batches no single site owns
     ids = sorted(str(identifier) for identifier in body.mission_ids)
     if len(set(ids)) != len(ids):
         raise HTTPException(422, "Repeated batch.")
@@ -1332,8 +1380,9 @@ def aggregate(body: Collective, member: Member = Depends(require_member)):
         if quantity > 100000000:
             raise HTTPException(422, "Combined mass exceeds the batch limit.")
         expires = [batch.supply_expires for batch in batches if batch.supply_expires]
+        sites = {batch.site_id for batch in batches}
         combined = first.model_copy(update={"quantity_g":quantity, "supply_expires":min(expires) if expires else None, "goal": "collective_recovery",
-                                            "request_id": uuid.UUID(request_id)})
+                                            "request_id": uuid.UUID(request_id), "site_id": sites.pop() if len(sites) == 1 else None})
         state, matches, reason = options(db, member.tenant, combined)
         matches = [match for match in matches if match["pathway"] == "collective_recovery"]
         if not matches:
@@ -1384,7 +1433,7 @@ def confirm_processing(identifier: str, body: ProcessingEvidence, member: Member
         prior = row.result.get("processing_evidence")
         if prior:
             if prior == body.model_dump():
-                return snapshot(row)
+                return snapshot(row, member)
             raise HTTPException(409, "Processing evidence already attached.")
         if body.receipt_ref == row.result["actual"]["receipt_ref"]:
             raise HTTPException(422, "Distinct downstream processing evidence required.")
@@ -1394,7 +1443,7 @@ def confirm_processing(identifier: str, body: ProcessingEvidence, member: Member
         if change.rowcount != 1:
             raise HTTPException(409, "Concurrent evidence update.")
         db.commit()
-        return snapshot(row)
+        return snapshot(row, member)
 
 
 class AbuseReport(Input):
@@ -1464,7 +1513,7 @@ def list_relay(member: Member = Depends(require_member)):
         rows = db.scalars(select(Mission).where(Mission.tenant == member.tenant,
                           Mission.state.in_(["needs_evidence","awaiting_approval","manual_review"])))
         return [{"mission_id":row.id,"purpose":e["purpose"],"requested_at":e["at"]}
-                for row in rows for e in row.events if e["action"] == "relay_requested"]
+                for row in rows if visible(member, row) for e in row.events if e["action"] == "relay_requested"]
 
 # Persistent analysis execution
 
@@ -1484,6 +1533,9 @@ def queue_analysis(identifier: str, member: Member = Depends(require_member)):
         if row.state not in ("planned", "in_progress"):
             raise HTTPException(409, "Mission does not require investigation.")
 
+        if is_revoked(db, member.tenant, member.subject, row.inputs.get("site_id")):
+            raise HTTPException(403, "Background work is not available: access was withdrawn.")
+
         job = enqueue(db, member.tenant, identifier, member.subject)
         db.commit()
         return job
@@ -1495,11 +1547,17 @@ def execution_status(identifier: str, member: Member = Depends(require_member)):
 
 
     with Session(engine) as db:
-        return serialize(owned(db, ExecutionJob, identifier, member))
+        job = owned(db, ExecutionJob, identifier, member)
+        owned(db, Mission, job.mission_id, member)                      # a site-bound mission keeps its site restriction
+        return serialize(job)
 
 
 @router.post("/execution-jobs/{identifier}/run")
 def run_execution_job(identifier: str, member: Member = Depends(require_member)):
+    with Session(engine) as db:                                         # a site-bound mission keeps its site restriction
+        job = db.scalar(select(ExecutionJob).where(ExecutionJob.id == identifier, ExecutionJob.tenant == member.tenant))
+        if job:
+            owned(db, Mission, job.mission_id, member)
     return execute_investigation(member.tenant, identifier)
 
 
@@ -1513,13 +1571,18 @@ def execute_investigation(tenant, identifier):
 
     token = job["claim_token"]
 
-    member = InvestigationLease(tenant, job["mission_id"], identifier, token)
     tenant_token = _tenant.set(tenant)
     consent_token = _cloud_consent.set(False)
     usage_token = _usage.set(0)
+    member = InvestigationLease(tenant, job["mission_id"], identifier, token, job["initiator"], None, job["queued_at"])
 
     try:
         with Session(engine) as db:
+            mission_site = db.scalar(select(Mission.inputs["site_id"].as_string()).where(
+                Mission.id == job["mission_id"], Mission.tenant == tenant))
+            member = replace(member, site_id=mission_site or None)
+            # Authorization is asked again now, by the server, for the member who queued this; not taken from the queue entry.
+            ensure_active(db, tenant, member.initiator, member.site_id, datetime.fromisoformat(member.queued_at))
             row = owned(db, Mission, job["mission_id"], member)
             current = snapshot(row)
 
@@ -1557,6 +1620,8 @@ def execute_investigation(tenant, identifier):
             "execution_status": status,
         }
 
+    except AccessRevoked:
+        return _refuse_revoked_job(tenant, identifier, token, job)
     except LostLease:
         raise HTTPException(409, "Execution lease no longer current.")
     except Exception:
@@ -1573,6 +1638,24 @@ def execute_investigation(tenant, identifier):
         _cloud_consent.reset(consent_token)
         _usage.reset(usage_token)
         _tenant.reset(tenant_token)
+
+
+def _refuse_revoked_job(tenant, identifier, token, job):
+    """The member who queued this investigation no longer has access: stop it and leave an auditable record. Steps already
+    committed were authorized when they ran; nothing after the revocation is committed."""
+    from core.execution_queue import finish_job
+    finish_job(tenant, identifier, token, "cancelled", "Stopped: access of the member who queued it was withdrawn.")
+    with Session(engine) as db:
+        row = db.scalar(select(Mission).where(Mission.id == job["mission_id"], Mission.tenant == tenant))
+        if row is not None and row.state in ("planned", "in_progress", "awaiting_approval"):
+            note = event("Access control", "refused", state="cancelled", by="system", evidence={"job_id": identifier},
+                         reason="The member who requested this investigation no longer has access, so it was stopped. No later step was run.")
+            db.execute(update(Mission).where(Mission.id == row.id, Mission.version == row.version)
+                       .values(version=row.version + 1, state="cancelled", events=[*row.events, note]))
+            db.commit()
+    log_access(tenant, job["initiator"], "job_refused_revoked")
+    return {"mission_id": job["mission_id"], "completed_steps": 0, "execution_status": "cancelled",
+            "detail": "Access of the member who queued this investigation was withdrawn."}
 
 
 class RecoveryRefresh(Input):
@@ -1670,4 +1753,4 @@ def refresh_recovery(
         db.commit()
         db.refresh(row)
 
-        return current_snapshot(db, row)
+        return current_snapshot(db, row, member)

@@ -162,7 +162,7 @@ function SustainabilityPanel({ onExplore }) {
 
   return (
     <div style={{
-      width: 340,
+      width: 'min(340px, 100%)',
       opacity: mounted ? 1 : 0,
       transform: mounted ? 'translateY(0) translateX(0)' : 'translateY(20px) translateX(8px)',
       transition: `opacity 1s ${EASE} 0.6s, transform 1s ${EASE} 0.6s`,
@@ -191,7 +191,7 @@ function SustainabilityPanel({ onExplore }) {
           <div style={{
             fontSize: 8.5, color: 'rgba(111,212,111,0.38)', fontStyle: 'italic', lineHeight: 1.3,
           }}>
-            — sustainable campus reference
+            — illustrative, not measured
           </div>
         </div>
 
@@ -207,7 +207,7 @@ function SustainabilityPanel({ onExplore }) {
           <span style={{ fontSize: 26, fontWeight: 700, color: '#6fd46f', marginBottom: 4 }}>%</span>
         </div>
         <div style={{ fontSize: 11, color: '#6fd46f', marginBottom: 22, letterSpacing: '0.04em' }}>
-          ● Target RE:GEN Score
+          ● Illustrative target RE:GEN Score
         </div>
 
         <div style={{ height: 1, background: 'rgba(255,255,255,0.06)', marginBottom: 20 }} />
@@ -281,8 +281,8 @@ function PostAnalysisHero({ uploadResult, dashData, processingTimeSec, onScan: _
   const orgType   = uploadResult?.org_type || 'University'
   const levelCode = meta?.overall_code || 'level3'
   const lm        = LEVEL_META[levelCode] || LEVEL_META.level3
-  const conf      = meta?.confidence_pct ?? 89
-  const coverage  = uploadResult?.coverage?.data_coverage_pct ?? 80
+  const conf      = meta?.confidence_pct
+  const coverage  = uploadResult?.coverage?.data_coverage_pct
   const now       = new Date()
   const dateStr   = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
   const timeStr   = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
@@ -296,8 +296,8 @@ function PostAnalysisHero({ uploadResult, dashData, processingTimeSec, onScan: _
     { label: 'Organization',     value: orgName,                    color: '#e2e8f0' },
     { label: 'Type',             value: orgType,                    color: '#94a3b8' },
     { label: 'Analysis Level',   value: lm.label,                   color: lm.color  },
-    { label: 'Confidence',       value: `${conf}%`,                 color: conf >= 80 ? '#00ff88' : conf >= 60 ? '#eab308' : '#f59e0b' },
-    { label: 'Data Coverage',    value: `${coverage}%`,             color: '#00b4ff' },
+    { label: 'Confidence',       value: conf == null ? 'Not assessed' : `${conf}%`, color: '#94a3b8' },
+    { label: 'Data Coverage',    value: coverage == null ? 'Not assessed' : `${coverage}%`, color: '#00b4ff' },
     { label: 'Analysis Date',    value: `${dateStr} · ${timeStr}`,  color: '#64748b' },
     { label: 'Processing Time',  value: processingTimeSec ? `${processingTimeSec}s` : '—', color: '#64748b' },
   ]
@@ -438,8 +438,9 @@ export default function HeroSection({ onScan, loading, scanDone, uploadResult, d
     transition: `opacity 0.95s ${EASE} ${delay}ms, transform 0.95s ${EASE} ${delay}ms`,
   })
 
-  const scrollTo = (id) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
+  /* The vision sections follow the hero on this page. */
+  const exploreVision = () => {
+    document.getElementById('why')?.scrollIntoView({ behavior: 'smooth' })
   }
 
   if (scanDone) {
@@ -447,7 +448,7 @@ export default function HeroSection({ onScan, loading, scanDone, uploadResult, d
   }
 
   return (
-    <section style={{
+    <section className="hero-section" style={{
       position: 'relative',
       width: '100%',
       height: '100vh',
@@ -529,7 +530,7 @@ export default function HeroSection({ onScan, loading, scanDone, uploadResult, d
       <DustParticles />
 
       {/* ── Hero content grid ── */}
-      <div style={{
+      <div className="hero-grid" style={{
         position: 'relative', zIndex: 10,
         width: '100%', maxWidth: 1440,
         margin: '0 auto',
@@ -568,7 +569,7 @@ export default function HeroSection({ onScan, loading, scanDone, uploadResult, d
             textShadow: '0 2px 60px rgba(0,0,0,0.55)',
             textWrap: 'balance',
           }}>
-            Every Campus<br />
+            Every Facility<br />
             Tells a{' '}
             <span style={{
               color: '#6fd46f',
@@ -650,7 +651,7 @@ export default function HeroSection({ onScan, loading, scanDone, uploadResult, d
 
             {/* Secondary — Explore the Vision */}
             <button
-              onClick={() => scrollTo('twin')}
+              onClick={exploreVision}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 8,
                 padding: '13px 24px',
@@ -692,24 +693,24 @@ export default function HeroSection({ onScan, loading, scanDone, uploadResult, d
               animation: 'hero-pulse 2.4s ease-in-out infinite',
             }} />
             <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.30)', letterSpacing: '0.06em' }}>
-              System Online · All systems operational
+              Demonstration data · Your own facility data stays separate
             </span>
           </div>
         </div>
 
         {/* ── Right: glass panel (cols 8–12) ── */}
-        <div style={{
+        <div className="hero-panel-col" style={{
           gridColumn: '8 / 13',
           display: 'flex',
           justifyContent: 'flex-end',
           alignItems: 'center',
         }}>
-          <SustainabilityPanel onExplore={() => scrollTo('action-plan')} />
+          <SustainabilityPanel onExplore={exploreVision} />
         </div>
       </div>
 
       {/* ── Scroll cue ── */}
-      <div style={{
+      <div className="hero-scroll-cue" style={{
         position: 'absolute', bottom: 28, left: '50%',
         transform: 'translateX(-50%)',
         display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7,

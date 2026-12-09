@@ -215,3 +215,324 @@ The route index below comes from the current handler decorators. Auth categories
 | `frontend/src/tests/RecoveryMission.test.jsx` | UI-event (full name above), displays service evidence and declines an offer before reservation |
 | `frontend/src/tests/SustainabilityAchievements.test.jsx` | uses upload findings without awarding demo achievements, excludes unsupported financial scenarios from a water-only upload |
 | `frontend/src/tests/api_exports.test.js` | exports BASE_URL as a string |
+
+
+## Universal facility platform (2026-12-06)
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| Configurable facility types, templates without fabricated data | Pass in fixtures | `backend/tests/test_facility.py` |
+| Tenant isolation for sites, zones, assets, devices, telemetry, exports, jobs | Pass in fixtures | `test_tenant_isolation_across_every_facility_object`, `test_tenant_cannot_read_other_telemetry`, `test_credentials_are_bound_to_one_device_and_tenant`, `test_rollups_retention_and_late_invalidation` (cross-tenant maintenance), simulator isolation tests |
+| Safe migration | Pass on SQLite | `test_revision_three_upgrades_additively_to_universal_facility_schema`; PostgreSQL not executed |
+| Device security lifecycle | Pass in fixtures | `backend/tests/test_hardware.py` provisioning, rotation, revocation, rate-limit and malformed-request tests |
+| Ingestion correctness, history beyond 500 rows, aggregation accuracy | Pass in fixtures | `test_long_history_is_queryable_beyond_500_observations`, `test_hour_day_month_aggregation_in_site_timezone`, counter reset/rollover tests |
+| Gateway interruption and replay | Pass in fixtures | `backend/tests/test_gateway.py` |
+| Simulator reproducibility and isolation | Pass in fixtures | `backend/tests/test_simulator.py` |
+| Physical hardware integration | NOT VERIFIED | No real device, calibration certificate or witnessed comparison exists. Simulated data does not satisfy this gate. |
+| PostgreSQL acceptance of revision 4 | NOT EXECUTED | DSN unavailable to the session. |
+
+## Operational platform (2026-12-06)
+| Item | Status | Evidence |
+|---|---|---|
+| Context-aware intelligence | PASS in fixtures | `tests/test_intelligence.py`; insufficient-data states explicit; no AI in numbers |
+| Continuous monitoring | PASS in fixtures | `tests/test_monitoring.py`; worker script `--once`/`--check`; no operational run evidence |
+| Work orders and verified outcomes | PASS in fixtures | `tests/test_workorders.py`; categories never combined |
+| Agent safety | PASS in fixtures | `tests/test_agent_safety.py` |
+| Security scope | PASS in fixtures | `tests/test_security_scope.py` (site-scoped tokens, 404 out of scope) |
+| Four-facility end to end | PASS with simulated data | `tests/test_end_to_end.py` (university, apartment, hotel, custom) |
+| Frontend | PASS lint/test/build; not browser-smoked | `src/tests/ops.test.jsx`, `npm run build` |
+| Backup/restore | NOT PROVEN | scripts syntax-checked only; drill required |
+| TLS proxy, real notification receivers, physical hardware | NOT PROVEN | sample config only; operational evidence required |
+| Python dependency audit | NOT RUN | `pip-audit` unavailable; `npm audit --omit=dev` clean |
+Production readiness is not claimed: it needs the operational evidence listed above.
+
+## Final acceptance matrix (2026-12-07)
+
+This table supersedes the status rows above that are dated earlier. Evidence, figures and limits: `docs/AUDIT_REPORT.md`. All data was synthetic.
+
+| Requirement | Status | Evidence | Remaining limitation |
+|---|---|---|---|
+| Configure a facility and run it end to end without code changes (API and UI) | PASS | `test_end_to_end`; browser acceptance 43/43 for university, apartment, hotel, custom | headless Edge only |
+| Accessibility | PARTIAL | automated overflow, name, contrast and keyboard sample: no findings | no manual audit or screen reader |
+| User access | PARTIAL | roles and site scope; `test_security_scope` | no in-app user management; real identity provider not integrated |
+| Tenant and site isolation, device credentials, replay | PASS | tests, live probes, hardware contract 18/18 | no penetration test |
+| Resource exhaustion and rate limits | PASS | shared database limits, body limits, `test_ratelimit`, `test_security_hardening` | per-process fallback if the store is down |
+| Uploads, injection, prompt injection | PARTIAL | validators, existing tests, probes | not fuzzed; no third-party test |
+| Units, counters, time zones, coverage, tariffs | PASS | hand-calculated tests | stored late flag can be stale (totals unaffected) |
+| RE:GEN Score, waste valuation, water balance arithmetic | PASS for arithmetic | `test_coverage_and_derivations` | score weighting is a heuristic, not validated; legacy demo pages not re-derived |
+| Verified savings and waste payments | PARTIAL | `test_workorders`; measured before/after | amounts recorded by staff; no external verification |
+| Telemetry P95 < 500 ms | PARTIAL | release containers: 3 of 3 runs at 17 batches/s, 3 of 4 at 33, 5 of 10 at 66 | pilot limited to 17 batches/s; cause of earlier stalls not established; one machine |
+| Large-site intelligence and reports | PARTIAL | 9 of 9 succeeded in the soak: 16-27 s analysis, 22-53 s report | slow when cold; up to 590 MiB per process |
+| Soak | PASS for 45 minutes | release candidate: integrity exact, no duplicate notifications, recovery from five interruptions, no restart or OOM | ran before the last low-tank change; one run left marked running |
+| Notification delivery, escalation, acknowledgement, restart | PASS with local receivers | verified TLS webhook, STARTTLS SMTP, worker killed mid-delivery | at-least-once; no real third-party receivers |
+| TLS and proxy chain | PASS with a test CA | release stack behind the example proxy | no real certificate or rotation |
+| Backup, restore, failed migration | PASS on throwaway data | revision 6 counts match; destroy-and-restore drill at revision 5 | not on production infrastructure |
+| Upgrade of the release stack | PASS (after fix) | backend recreated at a new address, frontend not restarted, ready 200 | rolling upgrade without downtime not attempted |
+| Hardware contract version 1 | PASS in software | 18/18 on the frozen release stack, `test_gateway`, soak | no physical device |
+| Dependency audit, secret scan | PASS | `pip-audit`, `npm audit` (hardening round; dependencies unchanged), pattern scan | point in time |
+| Hardware accuracy, installation safety, client authorization, real savings | NOT APPLICABLE | - | needs site commissioning |
+| High availability | NOT PROVEN | - | one PostgreSQL container |
+| Release backend stays up under load | PASS (after critical fix) | 18 benchmark runs without a 500; threads at most 149 of 512 | tested to 66 batches/s on one machine |
+| Memory behaviour | PASS: no leak found | `memory_20261207.py`, soak | high-water mark must be sized for and watched |
+| Raw evidence archival | NOT PROVEN | retention deletes raw readings only behind rollups (test) | no built-in archive |
+
+## Product UI/UX refinement (2026-12-08)
+
+| Item | Status | Evidence | Limit |
+|---|---|---|---|
+| Vision sections on the public landing page, both Explore buttons | PASS | `browser_ux_20261208.py`; component files byte-unchanged | - |
+| Onboarding: university, apartment, hotel, custom | PASS | browser run, stored zone parents checked in PostgreSQL; `ops.ux.test.jsx` | no usability testing with clients |
+| Settings, navigation, facility switching, existing modules | PASS | browser run (50/50) | simulated data only |
+| Mobile layout without horizontal overflow | PASS | 360, 390 and 768 px | headless Edge, no physical phone |
+| Development identity absent from production builds | PASS | bundle search with the flag forced on | - |
+| OIDC sign-in in a production build | PASS with stand-in provider | PKCE flow, declined state, token not persisted | real provider NOT PROVEN |
+| Provider sign-out from a release build | NOT PROVEN | no `VITE_OIDC_LOGOUT_URL` build argument | needs build configuration |
+| Viewer restrictions and tenant isolation | PASS | server 403 in browser run; `test_security_scope` | no penetration test |
+
+## Product parity, Digital Twin, security and code audit (2026-12-08)
+
+Source review plus local tests on synthetic data. Not an independent penetration test.
+
+### Parity matrix
+
+| Area | Demo analysis | Uploaded files | Facility Operations | Classification |
+|---|---|---|---|---|
+| Waste-to-Wealth | Manual analyzer (pathways) | Batch result panel | Collection and receipt records; link to recovery missions | Partial: the manual analyzer is not inside facility screens |
+| Water and energy intelligence | Demo agents, exceptions read from an `anomaly` column in the sample | `core/anomaly_detection` | `core/intelligence`, contextual baselines | Three engines. Totals identical, exception results differ |
+| Digital Twin | Shared renderer, zones from file | Shared renderer, zones from file | Shared renderer, stored hierarchy, assets, sensors, alerts, trends | Shared; data depth differs |
+| Agent War Room | Replay view of 7 agents | Separate short list | None ("Explain current signals" summary only) | Duplicated between demo and upload; missing in facility |
+| Loss Map | Zone heatmap from exceptions | Same component | None; Water tab has an hour-of-day usage heatmap, twin highlights alerts | Missing in facility |
+| RE:GEN Score | Yes (illustrative) | Indicative, before only | None | Missing in facility by design of the evidence |
+| Impact projections | 30-day projection, simulator | Projection | Estimated value per signal; verification after work orders | Partial |
+| Benchmarking | Achievements | Peer comparison when denominators supplied | Intensity in reports only | Partial |
+| Recommendations and action plans | Action plan | Action plan with approval state | Recommended checks, work orders with approval and verification | Different implementations |
+| Reports | PDF/JSON export of action plan | Same | JSON, print and background site reports | Different implementations |
+| Continuous monitoring, maintenance, work orders | None | None | Yes | Facility only |
+
+**Open inconsistency for the owner.** On the same sample files the demo reports 2 water events (678.8 L) and 2 energy events (228.98 kWh), taken from the pre-labelled `anomaly` column. Uploading the identical files finds none, and facility intelligence raises no signal. Totals agree exactly (20,279 L; 4,690.9 kWh), also per zone. The screens now state that demo exceptions are marked in the file, not detected. No engine or formula was changed. Evidence: `.regen-verification/parity_20261208/engine_parity.txt`.
+
+### Security findings
+
+| Severity | Finding | State |
+|---|---|---|
+| Medium | Any `Authorization` header, valid or not, exempted public routes from the anonymous rate limit | Fixed; 4 tests fail without the fix |
+| Low | Failed legacy device authentication was not rate limited | Fixed |
+| Low | Organisation names could inject Slack mentions into notifications | Fixed |
+| Low (open) | `frontend/Dockerfile` and `compose.release.yaml` pass no `VITE_OIDC_LOGOUT_URL`, so release sign-out does not end the provider session | Open |
+
+Tested: every authenticated `/v1` object route as anonymous, another tenant, a differently scoped administrator and a viewer, with an owner positive control (no cross-tenant or cross-site access found); device enrolment, rotation, revocation and replay (existing tests); markup in facility and zone names rendered as text; development identity absent from the production bundle, no source maps; `npm audit` 0 and `pip-audit` no known vulnerabilities on 2026-12-08. Source review only: SSRF pinning, CSV formula neutralisation, upload size and XLSX archive limits, print-HTML escaping, absence of raw SQL, OIDC PKCE and state, authorization before cached intelligence.
+
+External verification still required: independent penetration test, a real identity provider, TLS and proxy configuration of the actual host, a secret scan of the full Git history, upload fuzzing, and denial-of-service testing.
+
+### AI and agent safety
+
+- Fixed: several model-written text fields shown to staff were not screened for unsafe actions or unsourced claims (`tests/test_adversarial_ai.py` failed first).
+- Held under stubbed hostile inputs: hostile upload text does not reach a prompt; hostile replies cannot unlock restricted materials; malformed replies are ignored; public routes call no provider; prompt size and attempts are bounded. No shell, database or equipment-control access exists for agents.
+- Residual: screening is a keyword filter and can be evaded by other wording; narrative text is not numerically grounded; the material description is sent to the local model, and its suggested search term influences research queries. No test used a live model.
+
+### Code quality
+
+Removed: fabricated demo values (hero confidence and coverage, War Room scripted text, confidence and timestamps, simulator totals and rupee amounts, score history, twin buildings and scan animation, Loss Map zones); an unused component (`SmartWasteRecovery.jsx`); unused imports in 10 backend files; a score-history request whose result was never shown. Fixed: duplicate sibling keys on upload results, a War Room style conflict, a silent reload failure, a docstring claiming AI output that never occurs, keyboard and assistive-technology selection in the 3D twin. Left: unused imports in test files; one deliberate silent catch when marking a notification read; the post-creation "Register a device" banner stays after devices exist; hard-coded landing-page metrics (landing page preserved).
+
+### Readiness
+
+| Use | Decision |
+|---|---|
+| Demonstration | Ready, if demo exceptions are presented as marked in the sample file |
+| Supervised pilot | Conditional: needs real devices and identity provider, a deployed host with TLS and tested backup restore, and named staff reviewing findings |
+| Commercial production | Not ready: no operational evidence, no independent security test, no field validation of detection accuracy |
+
+## Product parity and evidence integrity (2026-12-08)
+
+Supersedes the parity matrix, AI safety residual and readiness table of the previous entry, and closes its `VITE_OIDC_LOGOUT_URL` finding and Git-history scan item.
+
+### Parity matrix
+| Module | Facility data source | Shared with demo/upload | Needs | When missing | Tested |
+|---|---|---|---|---|---|
+| Water and energy detection | Meter readings | Baseline rule `core/detection.py`; input parsing and aggregation stay separate | 4 earlier hours in the same context | Hour not judged | Equivalence tests; browser demo = upload |
+| Digital Twin | Hierarchy, devices, alerts, work orders | Same 3D renderer | Zones | List or empty state | Browser |
+| Resource Loss Map | Signals, alerts, verified work orders | Same renderer; separate screen from the demo heatmap | Meter placed in a zone | Not monitored or insufficient evidence | API tests, browser |
+| Agent War Room | Frozen signals in persistent missions | Mission table, queue and approval; separate screen from the demo | Judged meters | States insufficient evidence | API tests, browser through verification |
+| Action plan and work orders | Current signals | Existing work-order lifecycle | A signal | No recommendation | API tests, browser |
+| RE:GEN Score | Judged excess, collections | `core/scoring.py` | 7 judged days per enabled resource | No score; CO2, urgency and feasibility always unavailable | API tests, browser |
+| Impact projections | Judged excess, tariffs, factors, user assumption | Tariff pricing | 7 judged days; tariff; factor | Figure omitted; verified savings separate | API tests, browser |
+| Benchmarking | Report totals, documented denominator | `benchmark_agent` references | Denominator; matching reference | Unavailable | API tests, browser |
+| Waste-to-Wealth | Collection records, receipts | `waste_agent`, recovery missions, manual analyzer | Records; PIN for a mission | Unavailable; no price or buyer invented | API tests, browser |
+| Reports | Existing | Same benchmark and excess calculations | Existing | Existing | Existing tests, browser |
+
+### Detection evaluation (synthetic data; not field accuracy; not tuned to it)
+| | Hour precision / recall | Events found | False episodes |
+|---|---|---|---|
+| Water, committed demo seed | 0.82 / 0.61 | 2 of 4 | 6 of 9 |
+| Electricity, committed demo seed | 0.83 / 0.63 | 2 of 3 | 2 of 4 |
+| Water, 50 other seeds | 0.87 / 0.68 | 109 of 200 | 225 of 450 |
+| Electricity, 50 other seeds | 0.61 / 0.63 | 100 of 150 | 305 of 405 |
+
+On the earlier labelled week with labels withheld the rule finds no episode (about 20 periods per resource have enough history to be judged).
+
+### AI safety and its limits
+Facility explanations accept only structured choices checked against the evidence; otherwise deterministic text is used. Prompt injection is not solved: a manipulated model can still choose an unhelpful but permitted order or check. Other model-written narrative (material and recovery guidance) is still screened by rules, which wording can evade. No live-model test was run in this pass, and no Gemini or Groq quota was used.
+
+### Open findings
+- Older tenant-level routes (`/missions`, `/analysis-missions` creation, `/history`, `/report/{id}`, legacy telemetry) check the organisation but not a member's site list. Facility investigations do check it. Recovery missions opened from facility records are organisation-wide.
+- The score uses fixed absolute divisors, so it depends on facility size.
+- Cold analysis of a 1,000-device site approaches the 90 s browser and 120 s proxy timeouts if history grows; benchmarking there takes 13 s every time.
+- The facility views share the limit of 60 expensive requests per user per minute; fast switching between sections can show "Rate limit exceeded" with a retry.
+- The recovery mission form's inputs have no visible borders, and it has no direct link back to Facility Operations (both older than this pass).
+- The preserved `WhyThisMatters.jsx` states "200-500 kWh/week" after-hours recovery with no source; not edited.
+
+### Readiness
+| Use | Decision |
+|---|---|
+| Demonstration | Ready; present findings as detections on synthetic data, with misses and false alarms |
+| Supervised pilot | Conditional: real devices and identity provider, deployed TLS host, tested restore, staff reviewing every finding |
+| Commercial production | Not ready: no operational evidence, independent security test or field validation of detection |
+
+## Authorization and detection quality closure (2026-12-09)
+
+Supersedes the open findings and readiness table of the previous entry. Local tests on synthetic data. Not an independent penetration test and not field validation.
+
+### Authorization (release gate)
+**Breaking change before deployment:** every token must carry `app_metadata.regen_sites`, a list of site ids or `"*"`. A missing or empty claim, which used to mean organization-wide access, is now refused with 403. Policy: `docs/OPERATIONS.md` section 5.
+
+| Area | State |
+|---|---|
+| Organization-level routes that ignored the site list (`/missions`, analysis missions, `/history`, reports and downloads, legacy `/devices` meters and work orders) | Fixed |
+| Site records, including nested zones, assets and devices | Site membership; other sites get 404 |
+| Uploaded analyses and missions without a site | Creator and organization-wide members |
+| Legacy records with no recorded owner | Organization-wide members only |
+| Relay queue, collectives, candidate batches, material photos | Restricted; cross-site candidates removed |
+| Partner review, guidance, facility templates, notification channels, creating sites | Organization-wide only |
+| Cached analysis | Authorization is checked before the cache is read |
+
+`tests/test_site_authorization.py` (17 tests): two organizations, two sites, administrators, staff and viewers with different grants, and a check that fails when an authenticated route has no stated policy. Browser: a one-site account saw only its facility and got 404 for another; an account with no grant was told so.
+
+Residual at the time (closed by the freeze corrections below): a background job already queued ran with the authorization it was queued under.
+
+### Anomaly detection
+Causes in the previous rule: a single noisy hour was reported as an event; its 25 % relative floor sat inside normal hour-to-hour variation; and weekends with fewer than four comparable samples were not judged, which hid events. Changes for hourly data (`core/detection.py`): relative floor raised to 35 % (median-absolute-deviation multiple lowered from 3.5 to 3.0), two-hour confirmation unless double the usual level, hysteresis, gaps break a run, and thin weekend history borrows the same hour of other days. Daily totals are judged as before.
+
+Datasets: development, validation, test and stress use separate seeds. The rule was designed on development and chosen on validation (among settings cutting false alerts by at least 90 %, fewest significant misses). Test and stress were not used to tune. `scripts/detection_benchmark.py` runs both rules on identical readings; the previous rule is frozen in `scripts/detection_baseline.py`.
+
+| Held-out test (60 seeds) | Previous | Current |
+|---|---|---|
+| Hour precision / recall / F1 | 0.63 / 0.49 / 0.55 | 0.92 / 0.66 / 0.77 |
+| Event precision / recall / F1 | 0.19 / 0.78 / 0.31 | 0.68 / 0.76 / 0.72 |
+| False alert episodes per meter per day (count) | 0.224 (5,265) | 0.021 (500) |
+| Significant events missed, of 798 | 132 | 14 |
+| Median detection delay | 1 h | 1 h |
+
+| Facility type | False per meter-day | Event F1 | Hour F1 | Significant missed | Median delay (h) |
+|---|---|---|---|---|---|
+| Apartment | 0.191 to 0.013 | 0.32 to 0.75 | 0.51 to 0.78 | 39 to 3 of 158 | 1 to 1 |
+| Custom | 0.245 to 0.026 | 0.29 to 0.70 | 0.56 to 0.75 | 14 to 1 of 157 | 1 to 2 |
+| Hotel | 0.222 to 0.019 | 0.32 to 0.73 | 0.55 to 0.77 | 42 to 4 of 229 | 1 to 2 |
+| University | 0.235 to 0.025 | 0.32 to 0.71 | 0.57 to 0.77 | 37 to 6 of 254 | 1 to 1 |
+
+| Anomaly type | Events found | Significant missed | Hour recall | Median delay (h) |
+|---|---|---|---|---|
+| Sustained flow | 134 to 157 of 157 | 22 to 0 of 151 | 0.78 to 0.99 | 1 to 1 |
+| Sudden change | 224 to 276 of 303 | 71 to 9 of 277 | 0.74 to 0.95 | 1 to 1 |
+| Off-hours load | 145 to 176 of 179 | 34 to 3 of 179 | 0.78 to 0.98 | 1 to 1 |
+| Raised level | 300 to 300 of 311 | 5 to 2 of 191 | 0.52 to 0.74 | 2 to 2 |
+| Small drift | **184 to 53 of 320** | none significant | 0.10 to 0.06 | 4 to 9 |
+
+Overall event recall fell slightly, from 0.78 to 0.76: fewer small drifts are found and more significant events are.
+
+By resource: electricity false alerts 0.226 to 0.021 per meter-day, event F1 0.31 to 0.72, significant missed 80 to 10 of 467; water 0.221 to 0.022, 0.31 to 0.72, 52 to 4 of 331.
+
+Stress set (more noise and shifted weekend levels, never designed for): false alerts 0.355 to 0.151 per meter-day, event precision 0.14 to 0.26, significant missed 78 to 15 of 420. **Findings stay advisory.** A significant event is at least 100 % above normal, or at least 50 % above for 2 hours or more.
+
+Demonstration files: water 2 of 4 events (missed: one before enough history, one 20 % drip), energy 3 of 3, no false episode.
+
+### Analysis consistency
+- Fixed: a counter's increase across a gap or blank reading was dropped from upload totals but counted by meters (160 L against 230 L for identical readings). Uploads now count it and compare it with no hour.
+- Verified equal: unit conversion, missing and irregular readings, schedules and findings in India Standard Time, demo against upload.
+- Resolved by the freeze corrections below: uploads now use a chosen IANA time zone.
+- Resolved by the freeze corrections below: uploads follow the meter rule after a counter reset.
+
+### Agent integrity
+Facility investigations state that no language model takes part; analysis investigations now say whether they were rule-based or AI-assisted. Existing tests reject model replies with another site, invented figures, wrong units, unpermitted actions or free text; approval and verification remain separate administrator actions. Two bounded calls to local Ollama (`qwen3:8b`) passed validation. No cloud provider was called. Prompt injection is not solved: a valid but unhelpful choice of order or checks remains possible.
+
+### Defect found by this verification
+Recovery missions that now store a site were listed as investigations and crashed the Agent War Room. Introduced by this work, found by the first full browser run, fixed with a test that failed first.
+
+### Open findings
+- Small increases (10 to 25 %) are mostly not reported.
+- Noisy meters still produce mostly false alerts.
+- (The two upload and meter differences above are resolved below; one boundary-stamp convention difference is documented.)
+- (Resolved below: the unsupported figures were replaced by qualitative statements.)
+- (Resolved below: secondary recovery buttons have a visible boundary.)
+- The score uses fixed absolute divisors, so it depends on facility size.
+- Cold analysis of a 1,000-device site takes tens of seconds.
+- The facility views share the limit of 60 expensive requests per user per minute.
+
+### Readiness
+| Use | Decision |
+|---|---|
+| Demonstration | Ready; present findings as advisory detections on synthetic data |
+| Supervised pilot | Conditional: identity provider issuing `regen_sites`, real devices, deployed TLS host, tested restore, staff reviewing every finding and checking small leaks by other means |
+| Commercial production | Not ready: no operational evidence, independent security test or field validation of detection |
+
+## Final software freeze corrections (2026-12-09)
+
+Supersedes the open findings and readiness table of the previous entry where it says so. Local tests on synthetic data; not an independent penetration test and not field validation. No new feature, no retuning of the detector (`core/detection.py` byte-identical), hardware API v1 unchanged, no cloud AI, nothing committed, pushed or deployed. `README.md`, the vision section and its images are byte-identical.
+
+### 1. Background job authorization
+Cause: an investigation or report queued by a member kept running after the identity provider's token for that member stopped being valid for them, because the queue held only the member's subject and the job checked nothing.
+
+The identity architecture has no server-side membership table: role and sites live in the provider's signed token until it expires. Immediate revocation therefore needs a server-side record, added as schema **revision 7** (`access_revocations`, additive; `python -m core.schema` before deploying). An organization administrator adds a revocation for a subject (whole organization or one site) with `POST /v1/access-revocations`; background work asks that record again:
+
+| Moment | Check |
+|---|---|
+| Investigation claimed by a worker or run by a member | before the first step |
+| Each investigation step | at the start and again immediately before the step is committed |
+| Background report | before it is built and again before its result is stored |
+| New request to queue work | refused with 403 while a revocation is in force |
+
+A refused job leaves an auditable record: investigation job `cancelled`, mission event "Access control: refused" and mission `cancelled`, access-audit entry `job_refused_revoked`; report job `refused` with no result and `report_refused_revoked`. If the record cannot be read the job does not run. Jobs queued before a revocation stay stopped even if it is later lifted. **System monitoring** (schedules, runs, alerts, notifications) has no initiating member and is unaffected; a test shows monitoring still runs while members are revoked.
+
+Limits, stated plainly: the record stops background work, not a member's interactive session, which lasts until the token expires, so keep tokens short-lived and withdraw the member in the identity provider too. A step already computing finishes its calculation before the next check, though its result is not committed. Revocation covers a member as a whole; role changes are not modelled. There is no administration screen; the API is the interface.
+
+Tests (`tests/test_job_authorization.py`, 14): queued job refused after organization revocation (no step run); same job runs for a member still authorized; running job stops at the next checkpoint (exactly two steps attempted); site revocation stops that site only, other site and other organization unaffected; organization revocation covers every site; same subject name in another organization unaffected; revoked member cannot queue and a lifted revocation does not revive old jobs; fails closed when the check raises a database error; queued report refused after site removal while another site's report completes; report not stored when access is withdrawn while it is built; monitoring continues; only organization administrators manage revocations, other organizations get 404. Browser: a revoked member's queued report was refused by the real worker, the refusal text appeared in Reports, and a new request got 403.
+
+### 2. Time zone of uploaded files
+Uploads were read in India Standard Time only. The upload form now has a "Time zone of the files" field: any IANA zone, defaulting to the selected facility's configured zone (facility list shown when signed in), otherwise `Asia/Kolkata` with the default stated beside it and editable. Timestamps with an explicit offset keep it; clock times without one are read in the chosen zone, and an ambiguous or non-existent daylight-saving time is refused with a request to add the offset. An unknown zone is refused (422). The analysis engine no longer hardcodes India: local days (23, 24 or 25 hours), hours, schedules, weekends and anomaly findings use the chosen zone. Tests (`tests/test_upload_timezone.py`, 11; frontend 2): India, UTC, New York across the 2026-11-01 fall-back and Sydney across the 2026-10-04 spring-forward; daily totals computed independently with the standard library agree between upload and meter in all four; the same flagged hours; offsets preserved whichever zone is chosen; ambiguous time refused. Browser: default shown, changed to America/New_York, sent with both validations and the analysis.
+
+**Remaining documented difference:** a reading stamped exactly on a boundary is the interval that ends there for a meter (API v1) but the hour that starts there in an uploaded file, so for hourly readings stamped on the hour the midnight reading lands in different days (hand-calculated test pins it; readings stamped inside the hour agree). Not changed: it follows the frozen v1 text and the common labelling of utility exports.
+
+### 3. Counter reset consistency
+The remaining one-reading difference: after a counter reset a meter counted the reading since the reset (a flagged lower bound) while an upload counted nothing for that interval (for example 230 L against 220 L for the same readings). Decision: align uploads to the frozen v1 rule, since changing v1 would break the contract. After a reset only the reading since the reset is counted, as a lower bound, nothing is estimated for the time before it and it is compared with no hour; a fall close to the rollover limit is a rollover; an increase across a gap or blank reading is counted and compared with no hour. Stricter alternative (count nothing after a reset in both paths) needs a v1 text change and is left as a decision. `tests/test_counter_semantics.py` (hand-calculated before the code: reset 45, rollover 45, reset not near the limit 25, blank reading 40, irregular intervals 31, reset after a gap 19, two resets 22) agrees for both paths.
+
+### 4. Visual and factual corrections
+Water, CO2 and rupee "projected impact" figures and the 5,000-student framing in `WhyThisMatters.jsx` replaced by four qualitative statements (Spot leaks, Cut idle load, Trace emissions, Prioritise spend) in one value / unit / label style, so the energy card matches the others; the footnote now says these are aims, not measured results. Layout, images, animations, order and the "Built for India" section (sourced reference figures, unchanged) are untouched. Unclassed secondary buttons on the recovery page ("Recheck evidence", "Request facility review", "Cancel mission", "Add separately weighed lot", "Record review and continue mission") now have a visible border, fill and spacing under `.recovery-workspace` only.
+
+### Defect found by this verification
+`test_configured_thresholds_detect_tank_pump_energy_and_leak_patterns` depended on the clock: it failed when run between 03:20 and 12:00 UTC because it asked for 12:00 of the same day. Fixed by using yesterday. Not a product defect.
+
+### Verification actually run (2026-12-09, final code)
+| Check | Result |
+|---|---|
+| Backend, SQLite | 614 passed, 2 skipped |
+| Backend, PostgreSQL 17.12 (disposable loopback cluster) | 616 passed, no fixture schema left |
+| Frontend (Node 22.22.0 run through `node`; npm not invoked) | 87 of 87 tests; lint: no problems; production build succeeded |
+| Browser, headless Edge, real API and workers, PostgreSQL | 70 of 70 on the final run (a first complete run found a defect in my new button check, which assumed buttons on the empty form; a later run gave 70 of 70 before a spacing tweak, then the final run above) |
+| Hardware API v1 contract on the rebuilt release stack | 18 of 18 on the rebuilt stack (revision 6 volume migrated to 7); no traceback or 5xx in service logs |
+| Protected files | README.md, IndiaGlobalSection.jsx, hero-campus.jpg and `core/detection.py` hashes unchanged; HEAD 9e1a322; nothing staged |
+
+Raw evidence: `.regen-verification/freeze_20261209/` and `.regen-verification/browser_freeze_20261209/`. Not repeated, by instruction: load, soak and performance tests; detector benchmarks.
+
+### Open findings
+- Small increases (10 to 25 %) are mostly not reported; noisy meters still produce mostly false alerts (unchanged).
+- Meter and upload still differ for readings stamped exactly on a boundary (section 2); counter-reset rule follows v1 and the stricter alternative is undecided.
+- Revocation stops background work only; interactive access ends at token expiry; no administration screen; revision 7 migration must be applied before deploying.
+- The score uses fixed absolute divisors; cold analysis of a 1,000-device site takes tens of seconds; the facility views share the limit of 60 expensive requests per user per minute (unchanged).
+
+### Readiness
+| Use | Decision |
+|---|---|
+| Demonstration | Ready; findings are advisory detections on synthetic data |
+| Supervised pilot | Conditional: identity provider issuing `regen_sites` and short-lived tokens, revision 7 applied, real devices, deployed TLS host, tested restore, staff reviewing every finding |
+| Commercial production | Not ready: no operational evidence, independent security test or field validation of detection |
+
+Software work is frozen. The next phase is physical hardware integration.

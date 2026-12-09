@@ -86,6 +86,13 @@ export default function RecoveryIntelligence({ mission }) {
           <p className="text-sm text-slate-400 mt-1">
             Recorded decisions, evidence and mission history.
           </p>
+          {isAnalysis && (
+            <p className="text-sm text-slate-300 mt-1">
+              {events.some(entry => entry.evidence?.planner?.source === 'ai')
+                ? 'AI-assisted investigation: a model chose the order of some read-only checks. Findings and figures come from fixed calculations.'
+                : 'Rule-based investigation: no language model chose any step or wrote any finding.'}
+            </p>
+          )}
         </div>
       </header>
 
@@ -269,7 +276,7 @@ export default function RecoveryIntelligence({ mission }) {
             return (
               <li key={index} className="relative">
                 <span className="absolute -left-[25px] top-1.5 w-2 h-2 rounded-full bg-cyan-400" />
-                <time className="text-xs text-slate-500">
+                <time className="text-xs text-slate-400">
                   {formatTime(entry.at)}
                 </time>
                 <p className="text-sm font-semibold text-slate-200 mt-1">
@@ -286,7 +293,7 @@ export default function RecoveryIntelligence({ mission }) {
                 {planner && (
                   <p className="text-xs text-slate-400 mt-2">
                     Selected tool: {humanize(planner.tool)} |
-                    Source: {planner.source}
+                    Chosen by: {planner.source === 'ai' ? 'AI model' : 'fixed rules'}
                     {planner.provider ? ` | ${planner.provider}` : ''}
                   </p>
                 )}
@@ -308,7 +315,7 @@ export default function RecoveryIntelligence({ mission }) {
         )}
       </div>
 
-      <p className="text-xs text-slate-500">
+      <p className="text-xs text-slate-400">
         Mission {mission.id} | Checkpoint {mission.version}.
         Recommendations are not proof of completed recovery.
       </p>

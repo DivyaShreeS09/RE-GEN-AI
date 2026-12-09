@@ -217,10 +217,10 @@ def test_joint_csv_upload_retains_evidence_and_separates_recovery_from_utility_s
     from pathlib import Path
     from agents.decision_agent import generate_decisions
 
-    folder = Path(__file__).resolve().parents[1] / "data"
+    folder = Path(__file__).resolve().parent / "fixtures"
     tenant = "joint-upload-regression"
     api = TestClient(app, headers={"Authorization":token_for(tenant)})
-    with (folder / "water_usage.csv").open("rb") as water, (folder / "energy_usage.csv").open("rb") as energy:
+    with (folder / "labelled_water_week.csv").open("rb") as water, (folder / "labelled_energy_week.csv").open("rb") as energy:
         response = api.post("/analyze/upload", files={
             "water_file": ("water.csv", water, "text/csv"), "energy_file": ("energy.csv", energy, "text/csv")})
     assert response.status_code == 200

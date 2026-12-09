@@ -44,6 +44,7 @@ def send_alert(water_result: dict, energy_result: dict, org_name: str, analysis_
     if not findings:
         return False
 
+    org_name = org_name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")   # no mentions or links from tenant text
     id_str = f" (run #{analysis_id})" if analysis_id else ""
     text = (
         f":rotating_light: *RE:GEN AI Alert — {org_name}{id_str}*\n"

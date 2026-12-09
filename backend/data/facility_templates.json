@@ -1,0 +1,663 @@
+{
+ "note": "Suggested configuration only. Templates contain no operational data and every field is editable.",
+ "templates": [
+  {
+   "key": "university",
+   "name": "University / campus",
+   "facility_type": "university",
+   "suggested_zones": [
+    {
+     "name": "Academic area",
+     "kind": "area",
+     "children": [
+      {
+       "name": "Lecture building",
+       "kind": "building",
+       "children": [
+        {
+         "name": "Floor",
+         "kind": "floor",
+         "children": [
+          {
+           "name": "Classroom",
+           "kind": "room",
+           "children": []
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Residential area",
+     "kind": "area",
+     "children": [
+      {
+       "name": "Hostel block",
+       "kind": "building",
+       "children": [
+        {
+         "name": "Floor",
+         "kind": "floor",
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Dining and kitchens",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Laboratories",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Utilities yard",
+     "kind": "area",
+     "children": []
+    }
+   ],
+   "suggested_equipment": [
+    "water pump",
+    "overhead tank",
+    "sump",
+    "chiller",
+    "air handling unit",
+    "diesel generator",
+    "solar array",
+    "compactor"
+   ],
+   "suggested_schedules": [
+    {
+     "name": "Standard operating hours",
+     "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri"
+     ],
+     "start": "08:00",
+     "end": "18:00"
+    }
+   ],
+   "operating_contexts": [
+    "term time",
+    "examination period",
+    "vacation"
+   ],
+   "resource_streams": [
+    "water",
+    "electricity",
+    "waste",
+    "fuel"
+   ],
+   "kpis": [
+    "litres per student",
+    "kWh per student",
+    "waste kg per student",
+    "solar share"
+   ],
+   "denominators": [
+    "students",
+    "staff",
+    "gross_floor_area_m2"
+   ]
+  },
+  {
+   "key": "apartment",
+   "name": "Apartment / residential community",
+   "facility_type": "apartment",
+   "suggested_zones": [
+    {
+     "name": "Tower",
+     "kind": "building",
+     "children": [
+      {
+       "name": "Floor",
+       "kind": "floor",
+       "children": [
+        {
+         "name": "Flat",
+         "kind": "room",
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Common area",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Utility block",
+     "kind": "area",
+     "children": [
+      {
+       "name": "Pump room",
+       "kind": "room",
+       "children": []
+      },
+      {
+       "name": "Sewage treatment plant",
+       "kind": "room",
+       "children": []
+      }
+     ]
+    },
+    {
+     "name": "Amenities",
+     "kind": "area",
+     "children": []
+    }
+   ],
+   "suggested_equipment": [
+    "water pump",
+    "overhead tank",
+    "sump",
+    "lift",
+    "diesel generator",
+    "solar array",
+    "sewage treatment plant"
+   ],
+   "suggested_schedules": [
+    {
+     "name": "Standard operating hours",
+     "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+     ],
+     "start": "00:00",
+     "end": "23:59"
+    }
+   ],
+   "operating_contexts": [
+    "normal occupancy",
+    "festival period"
+   ],
+   "resource_streams": [
+    "water",
+    "electricity",
+    "waste"
+   ],
+   "kpis": [
+    "litres per flat",
+    "kWh per flat",
+    "waste kg per household",
+    "common-area energy share"
+   ],
+   "denominators": [
+    "flats",
+    "residents",
+    "gross_floor_area_m2"
+   ]
+  },
+  {
+   "key": "hotel",
+   "name": "Hotel / hospitality",
+   "facility_type": "hotel",
+   "suggested_zones": [
+    {
+     "name": "Guest wing",
+     "kind": "building",
+     "children": [
+      {
+       "name": "Floor",
+       "kind": "floor",
+       "children": [
+        {
+         "name": "Guest room",
+         "kind": "room",
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Kitchen and restaurant",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Laundry",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Pool and spa",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Back of house",
+     "kind": "area",
+     "children": []
+    }
+   ],
+   "suggested_equipment": [
+    "water pump",
+    "boiler",
+    "chiller",
+    "laundry equipment",
+    "pool pump",
+    "diesel generator",
+    "lift"
+   ],
+   "suggested_schedules": [
+    {
+     "name": "Standard operating hours",
+     "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+     ],
+     "start": "00:00",
+     "end": "23:59"
+    }
+   ],
+   "operating_contexts": [
+    "peak season",
+    "off season",
+    "event"
+   ],
+   "resource_streams": [
+    "water",
+    "electricity",
+    "waste",
+    "fuel"
+   ],
+   "kpis": [
+    "litres per occupied room night",
+    "kWh per occupied room night",
+    "waste kg per occupied room night"
+   ],
+   "denominators": [
+    "occupied_room_nights",
+    "available_rooms",
+    "covers_served"
+   ]
+  },
+  {
+   "key": "office",
+   "name": "Office",
+   "facility_type": "office",
+   "suggested_zones": [
+    {
+     "name": "Office building",
+     "kind": "building",
+     "children": [
+      {
+       "name": "Floor",
+       "kind": "floor",
+       "children": [
+        {
+         "name": "Workspace",
+         "kind": "room",
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Server room",
+     "kind": "room",
+     "children": []
+    },
+    {
+     "name": "Cafeteria",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Plant room",
+     "kind": "room",
+     "children": []
+    }
+   ],
+   "suggested_equipment": [
+    "air handling unit",
+    "chiller",
+    "lighting circuit",
+    "server room cooling",
+    "diesel generator",
+    "solar array"
+   ],
+   "suggested_schedules": [
+    {
+     "name": "Standard operating hours",
+     "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri"
+     ],
+     "start": "08:00",
+     "end": "20:00"
+    }
+   ],
+   "operating_contexts": [
+    "working day",
+    "hybrid low-occupancy"
+   ],
+   "resource_streams": [
+    "water",
+    "electricity",
+    "waste"
+   ],
+   "kpis": [
+    "kWh per occupied desk",
+    "litres per employee",
+    "waste kg per employee"
+   ],
+   "denominators": [
+    "employees",
+    "desks",
+    "gross_floor_area_m2"
+   ]
+  },
+  {
+   "key": "hospital",
+   "name": "Hospital",
+   "facility_type": "hospital",
+   "suggested_zones": [
+    {
+     "name": "Inpatient block",
+     "kind": "building",
+     "children": [
+      {
+       "name": "Ward",
+       "kind": "floor",
+       "children": [
+        {
+         "name": "Room",
+         "kind": "room",
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Operating theatres",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Diagnostics",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Laundry and sterilisation",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Biomedical waste store",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Plant room",
+     "kind": "room",
+     "children": []
+    }
+   ],
+   "suggested_equipment": [
+    "water pump",
+    "boiler",
+    "chiller",
+    "medical gas plant",
+    "diesel generator",
+    "autoclave",
+    "sewage treatment plant"
+   ],
+   "suggested_schedules": [
+    {
+     "name": "Standard operating hours",
+     "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+     ],
+     "start": "00:00",
+     "end": "23:59"
+    }
+   ],
+   "operating_contexts": [
+    "normal",
+    "surge"
+   ],
+   "resource_streams": [
+    "water",
+    "electricity",
+    "waste",
+    "fuel"
+   ],
+   "kpis": [
+    "litres per occupied bed day",
+    "kWh per occupied bed day",
+    "waste kg per occupied bed day"
+   ],
+   "denominators": [
+    "occupied_beds",
+    "licensed_beds",
+    "patient_visits"
+   ]
+  },
+  {
+   "key": "industrial",
+   "name": "Industrial facility",
+   "facility_type": "industrial",
+   "suggested_zones": [
+    {
+     "name": "Production area",
+     "kind": "area",
+     "children": [
+      {
+       "name": "Production line",
+       "kind": "line",
+       "children": []
+      }
+     ]
+    },
+    {
+     "name": "Utilities",
+     "kind": "area",
+     "children": [
+      {
+       "name": "Boiler house",
+       "kind": "room",
+       "children": []
+      },
+      {
+       "name": "Compressor house",
+       "kind": "room",
+       "children": []
+      },
+      {
+       "name": "Effluent treatment",
+       "kind": "room",
+       "children": []
+      }
+     ]
+    },
+    {
+     "name": "Warehouse",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Yard",
+     "kind": "area",
+     "children": []
+    }
+   ],
+   "suggested_equipment": [
+    "compressor",
+    "boiler",
+    "process pump",
+    "cooling tower",
+    "effluent treatment plant",
+    "diesel generator",
+    "furnace"
+   ],
+   "suggested_schedules": [
+    {
+     "name": "Standard operating hours",
+     "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat"
+     ],
+     "start": "06:00",
+     "end": "22:00"
+    }
+   ],
+   "operating_contexts": [
+    "production",
+    "maintenance shutdown"
+   ],
+   "resource_streams": [
+    "water",
+    "electricity",
+    "waste",
+    "fuel",
+    "compressed_air"
+   ],
+   "kpis": [
+    "kWh per production unit",
+    "litres per production unit",
+    "waste kg per production unit"
+   ],
+   "denominators": [
+    "production_units",
+    "operating_hours",
+    "gross_floor_area_m2"
+   ]
+  },
+  {
+   "key": "commercial",
+   "name": "Commercial facility",
+   "facility_type": "commercial",
+   "suggested_zones": [
+    {
+     "name": "Retail floor",
+     "kind": "area",
+     "children": [
+      {
+       "name": "Store",
+       "kind": "room",
+       "children": []
+      }
+     ]
+    },
+    {
+     "name": "Food court",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Parking",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Common areas",
+     "kind": "area",
+     "children": []
+    },
+    {
+     "name": "Plant room",
+     "kind": "room",
+     "children": []
+    }
+   ],
+   "suggested_equipment": [
+    "air handling unit",
+    "chiller",
+    "lighting circuit",
+    "lift",
+    "water pump",
+    "diesel generator"
+   ],
+   "suggested_schedules": [
+    {
+     "name": "Standard operating hours",
+     "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+     ],
+     "start": "10:00",
+     "end": "22:00"
+    }
+   ],
+   "operating_contexts": [
+    "normal trading",
+    "sale or festival period"
+   ],
+   "resource_streams": [
+    "water",
+    "electricity",
+    "waste"
+   ],
+   "kpis": [
+    "kWh per m2",
+    "litres per visitor",
+    "waste kg per visitor"
+   ],
+   "denominators": [
+    "visitors",
+    "gross_floor_area_m2",
+    "tenants"
+   ]
+  },
+  {
+   "key": "custom",
+   "name": "Custom facility",
+   "facility_type": "custom",
+   "suggested_zones": [],
+   "suggested_equipment": [],
+   "suggested_schedules": [],
+   "operating_contexts": [
+    "define your own"
+   ],
+   "resource_streams": [],
+   "kpis": [],
+   "denominators": [
+    "define your own"
+   ]
+  }
+ ]
+}

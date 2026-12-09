@@ -42,6 +42,10 @@ The demo analysis render failure from a stale projection variable is fixed. Root
 
 SQLite and PostgreSQL 17.12 each passed 259 tests with two existing warnings. PostgreSQL fixture schemas zero before and after. Frontend passed lint, 29 tests and production build. Edge verified the integrated synthetic upload and gateway flows with local qwen3:8b, JSON and A4 PDF. See PROGRESS.md for timings, limitations and acceptance evidence.
 
+## Universal facility platform checkpoint (2026-12-06)
+
+Configuration-driven facility engine, additive schema revision 4, versioned `/v1` hardware interface, reference gateway and isolated simulator are implemented. Isolated SQLite 324 passed and 1 PostgreSQL-only skip; frontend passed on Node 22.22.0. Live PostgreSQL verification and all physical-hardware gates remain open. See PROGRESS.md and docs/FACILITY_AND_HARDWARE_GUIDE.md.
+
 ## Verified baseline
 - SQLite: 183 tests passed
 - PostgreSQL: 183 tests passed
@@ -89,3 +93,36 @@ SQLite and PostgreSQL 17.12 each passed 259 tests with two existing warnings. Po
 3. Review recovery mission transitions and replanning.
 4. Review telemetry and localization accuracy.
 5. Verify security, migrations and operational readiness.
+
+## Operational platform checkpoint (2026-12-06)
+Added on top of the facility platform: deterministic context-aware water and energy intelligence, a persistent monitoring worker (alerts, hysteresis, escalation, retryable notifications), work orders with human approval and measured verification, per-site token scoping, SSRF guard, redacted logs and metrics, schema revision 5 (additive), a Facility Operations frontend, a monitor service and limits in `compose.release.yaml`, backup/restore scripts and `docs/OPERATIONS.md`. Evidence and limitations: PROGRESS.md. Physical control remains disabled; no physical hardware has been verified.
+
+## Release status (2026-12-08): software frozen for hardware integration
+
+Verdicts: software - conditional go (staging and a supervised pilot inside the tested envelope, not unattended production); hardware contract version 1 - go for integration, proven only with software senders; commercial deployment - no-go. Pilot envelope: up to 17 telemetry batches/s with `REGEN_API_WORKERS=4`; latency above that is not dependable on the measured machine. Schema revision 6. The work is uncommitted on `engineering-reconstruction`. No further feature development; next: physical hardware commissioning (`docs/HARDWARE_HANDOVER.md`), real identity provider and certificates, re-measurement on the pilot host, independent security assessment. Details: `docs/AUDIT_REPORT.md`.
+
+## Product UI/UX refinement (2026-12-08)
+
+The public landing page, sign-in, facility onboarding, settings and navigation were refined after the owner rejected the previous onboarding screens. The software freeze otherwise stands: no API, schema, calculation, authorization or hardware contract version 1 change. Details, evidence and limits: `PROGRESS.md`.
+
+## Product parity, Digital Twin and security audit (2026-12-08)
+
+Facility Operations, demo and upload analysis share one schematic 3D Digital Twin. Hardware contract version 1 unchanged. Open owner decision: the demo shows exceptions pre-labelled in its sample file that neither the upload nor the facility engine detects. Facility Operations has no War Room, Loss Map, RE:GEN Score or impact projection. Matrix, findings and readiness: `ACCEPTANCE_AUDIT.md`. Uncommitted.
+
+## Product parity and evidence integrity (2026-12-08)
+
+This supersedes the open items of the previous entry. Demo exceptions are now detected by the same baseline rule as uploads and facility meters; supplied anomaly labels are never read. Facility Operations has a War Room, Resource Loss Map, RE:GEN Score, impact projections, benchmarking, Waste-to-Wealth evidence and an action plan. Schema revision 6 unchanged; hardware contract version 1 unchanged (18/18 on the rebuilt stack). Uncommitted on `engineering-reconstruction`.
+
+Readiness: demonstration ready; supervised pilot conditional; commercial production not ready. Detection false-alarm rates are high and unvalidated in the field. Matrix and blockers: `ACCEPTANCE_AUDIT.md`.
+
+## Authorization and detection quality closure (2026-12-09)
+
+Site access is now explicit: tokens need `app_metadata.regen_sites` (site ids or `"*"`); accounts without it are refused, so configure the identity provider before deploying. Detection raises far fewer false alerts on held-out synthetic data but misses most small increases; findings are advisory.
+
+Readiness: demonstration ready; supervised pilot conditional; commercial production not ready. Results and open findings: `ACCEPTANCE_AUDIT.md`.
+
+## Final software freeze corrections (2026-12-09)
+
+Queued user-initiated jobs are re-authorized by the server before they run and before results are stored, using a new revocation record (schema revision 7; apply `python -m core.schema` before deploying; administrators use `/v1/access-revocations`). System monitoring is unaffected. Limit: interactive access still ends only when the token expires. Uploads read a chosen IANA time zone (default the facility's, else Asia/Kolkata, shown and editable). Counter resets follow the same rule for meters and uploads (v1). The unsupported impact figures were replaced by qualitative statements and secondary recovery buttons are visible. Detector, hardware API v1, README and vision section unchanged.
+
+Software is frozen; next phase is physical hardware integration. Readiness: demonstration ready; supervised pilot conditional; commercial production not ready. Results and open findings: `ACCEPTANCE_AUDIT.md`.

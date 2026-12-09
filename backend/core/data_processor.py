@@ -1,5 +1,5 @@
 """
-data_processor.py — Upload pipeline: parse, validate, normalise, auto-detect anomalies.
+data_processor.py — Upload pipeline: parse, validate and normalise observations.
 
 All computations are deterministic (no LLM). Handles CSV and Excel (.xlsx).
 Column detection is flexible: tries canonical names, then common synonyms.
@@ -9,10 +9,30 @@ import io
 import json
 import csv
 import re
-import logging
 from typing import Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import pandas as pd
+
+# Time zone in which a file's local dates, hours and weekdays are read when the caller names none. A timestamp that carries its
+# own UTC offset always keeps the instant it states; the zone only decides which local hour and day that instant falls in.
+DEFAULT_ZONE = "Asia/Kolkata"
+
+
+def check_zone(name):
+    """The IANA zone named, or the default when none is given. Raises ValueError for anything else."""
+    name = (name or DEFAULT_ZONE).strip()
+    if not 0 < len(name) <= 64:
+        raise ValueError("Unknown time zone.")
+    try:
+        ZoneInfo(name)
+    except Exception:
+        raise ValueError("Unknown time zone.")
+    return name
+
+
+class _LocalTime(ValueError):
+    """A wall-clock time that is ambiguous or missing in the zone (a daylight-saving change)."""
 
 # ---------------------------------------------------------------------------
 # Column synonym maps
@@ -23,13 +43,13 @@ _HOUR_COLS   = {"hour", "Hour", "hr", "Hr", "time_hour"}
 _W_USAGE     = {"usage_liters", "usage_l", "liters", "litres", "usage", "consumption",
                 "flow_liters", "water_usage", "volume", "quantity_liters", "amount_liters", "water_consumption", "consumption_liters", "consumption_kl", "consumption_m3", "cumulative_liters", "cumulative_m3", "water_counter", "flow_lpm", "flow_lps", "flow_m3_h", "reading", "meter_reading", "value"}
 _W_LOCATION  = {"location", "Location", "building", "building_id", "Building", "site", "facility", "department", "zone", "Zone", "area", "Area", "block"}
-_W_ANOMALY   = {"anomaly", "Anomaly", "is_anomaly", "flag", "Flag", "leak", "Leak", "alert"}
+# Columns that label events. They are ground truth for evaluation, never detector input.
+_LABELS      = {"anomaly", "is_anomaly", "flag", "leak", "alert"}
 
 _E_USAGE     = {"usage_kwh", "kwh", "kWh", "KWH", "energy", "Energy", "consumption",
                 "electricity", "usage", "amount_kwh", "energy_consumption", "consumption_kwh", "cumulative_kwh", "energy_counter", "power_kw", "power_w", "reading", "meter_reading", "value"}
 _E_ZONE      = {"zone", "Zone", "area", "Area", "building", "building_id", "Building", "location", "department", "Department"}
 _E_EQUIPMENT = {"equipment", "Equipment", "device", "Device", "type", "Type", "appliance"}
-_E_ANOMALY   = _W_ANOMALY
 
 _FUEL_TYPE   = {"fuel_type", "fuel", "Fuel", "type", "Type"}
 _FUEL_QTY    = {"quantity", "quantity_liters", "liters", "litres", "volume", "amount", "consumption", "usage"}
@@ -127,12 +147,11 @@ def _parse_bytes(content: bytes, filename: str, mapping: dict | None = None) -> 
     return frame
 
 
-def _truthy(val) -> bool:
-    """Convert various truth representations to bool."""
-    if isinstance(val, bool):
-        return val
-    s = str(val).lower().strip()
-    return s in ("true", "1", "yes", "y")
+def _note_labels(cols, info):
+    ignored = [c for c in cols if str(c).casefold() in _LABELS]
+    info["ignored_label_columns"] = ignored
+    if ignored:
+        info["warnings"].append("Label column(s) ignored: findings come from the measurements only.")
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +176,7 @@ def _resource_rows(frame, names):
     return frame[frame[column].astype(str).str.strip().str.casefold().isin(names)].copy() if column else frame.copy()
 
 
-def _observation_fields(frame, out, info, date_col, hour_col, usage_col, metric, units):
+def _observation_fields(frame, out, info, date_col, hour_col, usage_col, metric, units, zone=DEFAULT_ZONE):
     cols = list(frame.columns)
     header = str(usage_col).casefold()
     identified = "counter" if "cumulative" in header or header.endswith("_counter") else (
@@ -217,9 +236,19 @@ def _observation_fields(frame, out, info, date_col, hour_col, usage_col, metric,
             value = pd.to_datetime(raw_value, errors="raise")
             if pd.isna(value):
                 raise ValueError("Missing timestamp")
-            return value.tz_localize("Asia/Kolkata") if value.tzinfo is None else value.tz_convert("Asia/Kolkata")
+            if value.tzinfo is not None:
+                return value.tz_convert(zone)
+            try:
+                return value.tz_localize(zone, ambiguous="raise", nonexistent="raise")
+            except Exception:
+                raise _LocalTime("Local time ambiguous or missing")
         try:
             parsed = frame[date_col].map(local_time)
+        except _LocalTime:
+            info["errors"].append("Some local times are ambiguous or do not exist in %s (a daylight-saving change). "
+                                  "Include the UTC offset in each timestamp." % zone)
+            info["valid"] = False
+            return
         except (ValueError, TypeError, OverflowError):
             info["errors"].append("Provide valid observation timestamps; use ISO dates for unambiguous day/month order.")
             info["valid"] = False
@@ -227,7 +256,7 @@ def _observation_fields(frame, out, info, date_col, hour_col, usage_col, metric,
         has_time = frame[date_col].astype(str).str.contains(r"\d:\d")
         out["date"] = parsed.dt.strftime("%Y-%m-%d")
         out["hour"] = parsed.dt.hour.where(has_time) if kind not in {"daily", "monthly"} else None
-        info["timezone"] = "Asia/Kolkata"
+        info["timezone"] = zone
     else:
         has_time = pd.Series(False, index=frame.index)
         out["date"], out["hour"] = "Unknown", None
@@ -241,7 +270,15 @@ def _observation_fields(frame, out, info, date_col, hour_col, usage_col, metric,
             if date_col:
                 if not (parsed.dt.hour[has_time] == hours[has_time]).all():
                     info["errors"].append("Hour conflicts with the timestamp.")
-                parsed = parsed + pd.to_timedelta(hours.where(~has_time, 0), unit="h")
+                added = ~has_time & hours.notna()
+                if added.any():                      # wall-clock hours of the local day, so a daylight-saving day keeps its own length
+                    try:
+                        parsed = parsed.copy()
+                        parsed[added] = (parsed[added].dt.tz_localize(None) + pd.to_timedelta(hours[added], unit="h")).dt.tz_localize(
+                            zone, ambiguous="raise", nonexistent="raise")
+                    except Exception:
+                        info["errors"].append("Some local times are ambiguous or do not exist in %s (a daylight-saving change). "
+                                              "Include the UTC offset in each timestamp." % zone)
     if date_col:
         out["timestamp"] = parsed.dt.tz_convert("UTC")
     device_col = _find_col(cols, {"device_id", "meter_id", "meter", "meter_identifier", "sensor_id"})
@@ -310,9 +347,15 @@ def _normalize_intervals(frame, out, info, metric, zone):
         estimated = out.get("estimated", pd.Series(False, index=out.index)).eq(True)
         earlier_estimated = estimated.groupby(out[grouping[0]]).shift().eq(True)
         previous = groups[metric].shift()
-        delta = out[metric] - previous
         maximum_gap = nominal.mul(2).clip(upper=86400)
-        valid = elapsed.gt(0) & elapsed.le(maximum_gap) & previous.notna() & out[metric].notna()
+        if kind == "counter":      # a cumulative meter measures the change since its last present reading, however long ago
+            keys = [out[column] for column in grouping]
+            previous = groups[metric].ffill().groupby(keys, dropna=False).shift()
+            present_at = out["timestamp"].where(out[metric].notna())
+            elapsed = (out["timestamp"] - present_at.groupby(keys, dropna=False).ffill().groupby(keys, dropna=False).shift()).dt.total_seconds()
+        delta = out[metric] - previous
+        within = elapsed.gt(0) & elapsed.le(maximum_gap)
+        valid = (elapsed.gt(0) if kind == "counter" else within) & previous.notna() & out[metric].notna()
         resets = valid & delta.lt(0) if kind == "counter" else pd.Series(False, index=out.index)
         if "counter_rollover" in out:
             modulus = out["counter_rollover"]
@@ -327,19 +370,30 @@ def _normalize_intervals(frame, out, info, metric, zone):
         if kind == "rate" and metric == "usage_kwh":
             measured = out.loc[~estimated, metric].dropna()
             info["peak_observed_demand_kw"] = float(measured.max()) if not measured.empty and len(groups) == 1 else None
+        # Same rules as meter ingestion (hardware contract section 4.6). A counter's increase across a gap counts in totals; after a
+        # reset (a decrease that is not a documented rollover) the reading since the reset counts, as a lower bound. Neither belongs to
+        # a particular hour, so neither is compared with a baseline. What the counter did before the reset is never estimated.
+        unattributed = valid & (resets | ~within)
         for context in ("scheduled", "occupied"):
             if context in out:
-                out[context] = out[context].where(out[context].eq(groups[context].shift()))
+                out[context] = out[context].where(out[context].eq(groups[context].shift()) & ~unattributed)
         out["sample_value"] = out[metric]
         out["interval_seconds"] = elapsed
-        out["estimated"] = estimated | earlier_estimated | (kind == "rate")
-        out[metric] = ((out[metric] + previous) / 2 * elapsed / 3600 if kind == "rate" else delta).where(valid & ~resets)
+        out["estimated"] = estimated | earlier_estimated | unattributed | (kind == "rate")
+        out[metric] = ((out[metric] + previous) / 2 * elapsed / 3600 if kind == "rate" else delta.where(~resets, out[metric])).where(valid)
         info["counter_resets"] = int(resets.sum())
-        info["intervals_excluded"] = int((elapsed.notna() & (~valid | resets)).sum())
+        info["intervals_excluded"] = int((groups["timestamp"].diff().notna() & ~valid).sum())
+        if (unattributed & ~resets).any():
+            info["gap_quantity"] = round(float(out.loc[unattributed & ~resets, metric].sum()), 3)
+            info["warnings"].append("Counter increases across gaps are included in totals as estimates and not compared with any hour.")
+        if resets.any():
+            info["reset_quantity"] = round(float(out.loc[resets, metric].sum()), 3)
+            info["warnings"].append("After a counter reset only the reading since the reset is counted, as a lower bound; "
+                                    "nothing is estimated for the time before it, and it is not compared with any hour.")
         if kind == "rate":
             info["warnings"].append("Totals use trapezoidal integration between observed endpoints and are estimates.")
         if info["intervals_excluded"]:
-            info["warnings"].append("Unsupported gaps, missing endpoints and counter resets were excluded from totals.")
+            info["warnings"].append("Unsupported gaps and missing endpoints were excluded from totals.")
     out = out.dropna(subset=[metric])
     if not out[metric].between(0, 1e12).all():
         info["errors"].append("Computed intervals exceed the supported range.")
@@ -349,11 +403,12 @@ def _normalize_intervals(frame, out, info, metric, zone):
     return out
 
 
-def validate_water_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
+def validate_water_df(df: pd.DataFrame, zone: str = DEFAULT_ZONE) -> Tuple[pd.DataFrame, dict]:
     """
     Validate and normalise an uploaded water DataFrame.
     Returns (normalised_df, validation_info).
     """
+    zone = check_zone(zone)
     df = _resource_rows(df, {"water"})
     cols = list(df.columns)
     info = {"dataset": "water", "valid": True, "errors": [], "warnings": [], "detected_columns": {}}
@@ -362,7 +417,6 @@ def validate_water_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
     hour_col  = _find_col(cols, _HOUR_COLS)
     usage_col = _find_col(cols, _W_USAGE)
     loc_col   = _find_col(cols, _W_LOCATION)
-    anom_col  = _find_col(cols, _W_ANOMALY)
 
     if not usage_col:
         info["valid"] = False
@@ -373,22 +427,18 @@ def validate_water_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
 
     info["detected_columns"] = {
         "date": date_col, "hour": hour_col, "usage": usage_col,
-        "location": loc_col, "anomaly": anom_col,
+        "location": loc_col,
     }
 
     # Build normalised frame
     out = pd.DataFrame()
-    _observation_fields(df, out, info, date_col, hour_col, usage_col, "usage_liters", {"l", "liter", "litre", "liters", "litres"})
+    _observation_fields(df, out, info, date_col, hour_col, usage_col, "usage_liters", {"l", "liter", "litre", "liters", "litres"}, zone)
     if not info["valid"]:
         return df, info
 
     out["location"] = df[loc_col].fillna("Unspecified").astype(str) if loc_col else "Unspecified"
 
-    if anom_col:
-        out["anomaly"] = df[anom_col].apply(_truthy)
-    else:
-        out["anomaly"] = False  # will be auto-detected later
-        info["warnings"].append("No anomaly column — anomalies will be auto-detected.")
+    _note_labels(cols, info)
 
     # Stats
     out = _normalize_intervals(df, out, info, "usage_liters", "location")
@@ -403,7 +453,6 @@ def validate_water_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
     info["buildings_detected"] = out["location"].unique().tolist()
     info["avg_usage_liters"]   = round(float(out["usage_liters"].mean()), 1)
     info["total_liters"]       = round(float(out["usage_liters"].sum()), 1)
-    info["anomaly_pre_labeled"] = bool(anom_col)
 
     return out, info
 
@@ -412,7 +461,8 @@ def validate_water_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
 # Energy data
 # ---------------------------------------------------------------------------
 
-def validate_energy_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
+def validate_energy_df(df: pd.DataFrame, zone: str = DEFAULT_ZONE) -> Tuple[pd.DataFrame, dict]:
+    zone = check_zone(zone)
     df = _resource_rows(df, {"energy", "electricity"})
     cols = list(df.columns)
     info = {"dataset": "energy", "valid": True, "errors": [], "warnings": [], "detected_columns": {}}
@@ -422,7 +472,6 @@ def validate_energy_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
     usage_col = _find_col(cols, _E_USAGE)
     zone_col  = _find_col(cols, _E_ZONE)
     equip_col = _find_col(cols, _E_EQUIPMENT)
-    anom_col  = _find_col(cols, _E_ANOMALY)
 
     if not usage_col:
         info["valid"] = False
@@ -433,22 +482,18 @@ def validate_energy_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
 
     info["detected_columns"] = {
         "date": date_col, "hour": hour_col, "usage": usage_col,
-        "zone": zone_col, "equipment": equip_col, "anomaly": anom_col,
+        "zone": zone_col, "equipment": equip_col,
     }
 
     out = pd.DataFrame()
-    _observation_fields(df, out, info, date_col, hour_col, usage_col, "usage_kwh", {"kwh"})
+    _observation_fields(df, out, info, date_col, hour_col, usage_col, "usage_kwh", {"kwh"}, zone)
     if not info["valid"]:
         return df, info
 
     out["zone"]      = df[zone_col].fillna("Unspecified").astype(str) if zone_col else "Unspecified"
     out["equipment"] = df[equip_col].fillna("Unspecified").astype(str) if equip_col else "Unspecified"
 
-    if anom_col:
-        out["anomaly"] = df[anom_col].apply(_truthy)
-    else:
-        out["anomaly"] = False
-        info["warnings"].append("No anomaly column — anomalies will be auto-detected.")
+    _note_labels(cols, info)
 
     out = _normalize_intervals(df, out, info, "usage_kwh", "zone")
     if not info["valid"]:
@@ -462,7 +507,6 @@ def validate_energy_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
     info["zones_detected"]    = out["zone"].unique().tolist()
     info["avg_usage_kwh"]     = round(float(out["usage_kwh"].mean()), 2)
     info["total_kwh"]         = round(float(out["usage_kwh"].sum()), 2)
-    info["anomaly_pre_labeled"] = bool(anom_col)
 
     return out, info
 
@@ -563,13 +607,11 @@ PERIOD_DAYS = {"hourly": 1 / 24, "daily": 1, "weekly": 7, "monthly": 30}
 
 
 def build_water_df_from_manual(value: float, period: str = "weekly", location: str = "Unspecified"):
-    return pd.DataFrame([{"usage_liters": value, "location": location, "anomaly": False,
-                          "hour": None, "date": None}])
+    return pd.DataFrame([{"usage_liters": value, "location": location, "hour": None, "date": None}])
 
 
 def build_energy_df_from_manual(value: float, period: str = "weekly", zone: str = "Unspecified"):
-    return pd.DataFrame([{"usage_kwh": value, "zone": zone, "equipment": "Unspecified",
-                          "anomaly": False, "hour": None, "date": None}])
+    return pd.DataFrame([{"usage_kwh": value, "zone": zone, "equipment": "Unspecified", "hour": None, "date": None}])
 
 
 def detect_analysis_level(df=None, is_manual: bool = False) -> dict:

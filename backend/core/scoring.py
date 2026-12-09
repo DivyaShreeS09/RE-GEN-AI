@@ -20,6 +20,15 @@ def calculate_regen_score(waste_score, water_score, energy_score, co2_score, urg
     return round(min(max(raw, 0), 100), 1)
 
 
+# Heuristic divisors: weekly-equivalent excess that costs one point of a 0-100 saving-potential score.
+WATER_DIVISOR_L, ENERGY_DIVISOR_KWH = 10, 5
+
+
+def saving_potential(excess, period_days, divisor):
+    """0-100: 100 less the weekly-equivalent excess over the divisor. Shared by the demo and facility scores."""
+    return max(0.0, min(100.0, 100 - excess * 7 / period_days / divisor))
+
+
 def severity_label(score: float) -> str:
     if score >= 80:
         return "Excellent"

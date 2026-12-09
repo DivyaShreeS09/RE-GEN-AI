@@ -11,7 +11,7 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
   const analysisMeta     = uploadResult?.analysis_metadata || null
   const anomalyAvailable = !isUploadMode || (analysisMeta?.anomaly_detection_available !== false)
 
-  // Only use real detected values — never fall back to hardcoded demo numbers
+  // Demo and upload alike use only what the analysis returned.
   const wastedLiters     = waterData?.total_wasted_liters || 0
   const wastedKwh        = energyData?.total_wasted_kwh   || 0
   const totalConsumptionL = waterData?.total_consumption_liters || 0
@@ -20,7 +20,11 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
   const energyAnomalies  = energyData?.anomaly_events || []
   const waterSeverity    = waterData?.severity || 'none'
   const energySeverity   = energyData?.severity || 'none'
-  const baseScore        = dashData?.regen_score?.before_score ?? (isUploadMode ? null : 30)
+  const baseScore        = dashData?.regen_score?.before_score ?? null
+
+  const flaggedZones = events => [...new Set(events.map(e => e.location || e.zone).filter(Boolean))].join(' and ')
+  const waterZones = flaggedZones(waterAnomalies)
+  const energyZones = flaggedZones(energyAnomalies)
 
   // Evidence strings for each intervention
   const waterEvidence = waterAnomalies.length > 0
@@ -40,16 +44,14 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
     const list = []
 
     // Fix Water Leakage — only if anomalies detected
-    if (!isUploadMode || (anomalyAvailable && wastedLiters > 0)) {
+    if (anomalyAvailable && wastedLiters > 0) {
       list.push({
         key: 'fixWater',
         icon: <Droplets className="w-4 h-4" />,
         label: 'Fix Water Leakage',
-        evidence: isUploadMode
-          ? waterEvidence || 'Water anomaly data not available'
-          : 'Night-flow anomaly detected: 678.8 L wasted in 7-day demo dataset. 2 events flagged.',
-        sub: isUploadMode ? 'Repair identified pipe anomaly locations' : 'Repair pipes in Block-B Hostel and Lab Block',
-        impact: `Saves ~${Math.max(wastedLiters, 0).toFixed(0)} L/analysis window`,
+        evidence: waterEvidence || 'Water anomaly data not available',
+        sub: waterZones ? `Inspect and repair the flagged flow in ${waterZones}` : 'Repair identified pipe anomaly locations',
+        impact: `Assumes 85% of the flagged flow is recoverable: ~${(wastedLiters * 0.85).toFixed(0)} L per analysis window`,
         color: '#00e5ff',
         scoreGain: 6,
         energySaving: 0,
@@ -59,16 +61,14 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
     }
 
     // Smart AC Scheduling — only if after-hours energy anomaly detected
-    if (!isUploadMode || (anomalyAvailable && wastedKwh > 0)) {
+    if (anomalyAvailable && wastedKwh > 0) {
       list.push({
         key: 'shutdownAC',
         icon: <Zap className="w-4 h-4" />,
         label: 'Smart AC Scheduling',
-        evidence: isUploadMode
-          ? energyEvidence || 'Energy anomaly data not available'
-          : 'HVAC ran 6.5 hrs post-occupancy in Seminar Hall (Jan 16). 68 kWh overnight with zero occupants.',
-        sub: isUploadMode ? 'Automated after-hours cutoff for high-use zones' : 'Automated cutoff for Seminar Hall + Computer Lab',
-        impact: `Saves ~${(Math.max(wastedKwh, 0) * 0.80).toFixed(0)} kWh/analysis window`,
+        evidence: energyEvidence || 'Energy anomaly data not available',
+        sub: energyZones ? `Scheduled after-hours cutoff for ${energyZones}` : 'Automated after-hours cutoff for high-use zones',
+        impact: `Assumes 80% of the flagged load is avoidable: ~${(wastedKwh * 0.80).toFixed(0)} kWh per analysis window`,
         color: '#eab308',
         scoreGain: 7,
         energySaving: wastedKwh * 0.80,
@@ -77,18 +77,16 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
       })
     }
 
-    // LED Retrofit — benchmark-based, always available if energy data exists
-    if (!isUploadMode || (totalConsumptionKwh > 0)) {
-      const ledSaving = (isUploadMode ? totalConsumptionKwh : 228.98) * 0.22
+    // LED Retrofit — assumption-based, available if energy data exists
+    if (totalConsumptionKwh > 0) {
+      const ledSaving = totalConsumptionKwh * 0.22
       list.push({
         key: 'ledLights',
         icon: <span style={{ fontSize: 16 }}>💡</span>,
         label: 'Replace Lights with LEDs',
-        evidence: totalConsumptionKwh > 0
-          ? `Total energy consumption: ${totalConsumptionKwh.toFixed(1)} kWh. Industry benchmark: 22% of energy is lighting load.`
-          : 'Energy consumption data not provided — estimate based on industry benchmarks.',
-        sub: 'Retrofit all common-area lighting (22% of energy load, industry benchmark)',
-        impact: `Reduces lighting load ~22% (est. ${ledSaving.toFixed(0)} kWh)`,
+        evidence: `Total energy consumption: ${totalConsumptionKwh.toFixed(1)} kWh. The lighting share was not measured.`,
+        sub: 'Retrofit common-area lighting',
+        impact: `Ceiling if lighting were 22% of use and wholly avoided: ${ledSaving.toFixed(0)} kWh`,
         color: '#f59e0b',
         scoreGain: 5,
         energySaving: ledSaving,
@@ -102,32 +100,29 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
       key: 'segregation',
       icon: <Leaf className="w-4 h-4" />,
       label: 'Waste Segregation Programme',
-      evidence: 'Best-practice recommendation: segregating organic, dry, and recyclable streams unlocks material recovery value. No waste data was analysed — estimate based on typical institutional waste profiles.',
+      evidence: 'Best-practice recommendation: segregating organic, dry and recyclable streams. No waste data was analysed.',
       sub: 'Separate organic, dry, and recyclable waste streams',
-      impact: 'Unlocks material recovery potential (est. ₹3,000–₹5,000/month for mid-size institutions)',
+      impact: 'No value estimated without waste quantities',
       color: '#00ff88',
       scoreGain: 4,
       energySaving: 0,
       waterSaving: 0,
-      financialGain: 4200,
+      financialGain: 0,
     })
 
-    // Solar — always a strategic recommendation, not anomaly-based
-    const solarBase = isUploadMode ? totalConsumptionKwh : 228.98
-    if (solarBase > 0) list.push({
+    // Solar — a strategic scenario, not anomaly-based
+    if (totalConsumptionKwh > 0) list.push({
       key: 'solar',
       icon: <Sun className="w-4 h-4" />,
       label: 'Install Rooftop Solar',
-      evidence: totalConsumptionKwh > 0
-        ? `Total energy consumption ${totalConsumptionKwh.toFixed(1)} kWh. Rooftop solar can offset ~40% of grid consumption (industry benchmark for institutions).`
-        : 'Strategic recommendation based on India MNRE guidelines for institutional solar adoption.',
-      sub: 'Offset ~40% of facility grid energy (India MNRE benchmark for institutions)',
-      impact: `Avoids ~${(solarBase * 0.40).toFixed(0)} kWh grid load per analysis window`,
+      evidence: `Total energy consumption ${totalConsumptionKwh.toFixed(1)} kWh. Roof area and irradiance were not assessed.`,
+      sub: 'Scenario: solar supplies 40% of grid energy',
+      impact: `Under that assumption: ${(totalConsumptionKwh * 0.40).toFixed(0)} kWh per analysis window`,
       color: '#a78bfa',
       scoreGain: 9,
-      energySaving: solarBase * 0.40,
+      energySaving: totalConsumptionKwh * 0.40,
       waterSaving: 0,
-      financialGain: solarBase * 0.40 * ENERGY_COST,
+      financialGain: totalConsumptionKwh * 0.40 * ENERGY_COST,
     })
 
     // Compost — always a best-practice recommendation
@@ -135,14 +130,14 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
       key: 'compost',
       icon: <Flame className="w-4 h-4" />,
       label: 'Compost Organic Waste',
-      evidence: 'Best-practice recommendation. Institutional food waste is typically 60–75% organic, compostable fraction. No waste tonnage data was provided.',
+      evidence: 'Best-practice recommendation. No waste quantity or composition data was provided.',
       sub: 'On-site composting for organic waste streams',
-      impact: 'Reduces landfill cost + est. ₹2,500–₹4,000/month compost/biogas value',
+      impact: 'No value estimated without waste quantities',
       color: '#22c55e',
       scoreGain: 3,
       energySaving: 0,
       waterSaving: 0,
-      financialGain: 3200,
+      financialGain: 0,
     })
 
     // If Level 1/2 upload: add "Upgrade Data Resolution" as a priority intervention
@@ -163,7 +158,7 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
     }
 
     return list
-  }, [isUploadMode, anomalyAvailable, wastedLiters, wastedKwh, totalConsumptionKwh, waterEvidence, energyEvidence, analysisMeta, WATER_COST, ENERGY_COST])
+  }, [isUploadMode, anomalyAvailable, wastedLiters, wastedKwh, totalConsumptionKwh, waterEvidence, energyEvidence, waterZones, energyZones, analysisMeta, WATER_COST, ENERGY_COST])
 
   const initialToggles = useMemo(() =>
     Object.fromEntries(INTERVENTIONS.map(i => [i.key, false])),
@@ -301,8 +296,8 @@ export default function InterventionSimulator({ waterData, energyData, dashData,
 
           <div className="p-3 rounded-lg text-xs text-slate-600 leading-relaxed"
             style={{ background: 'rgba(15,23,42,0.4)', border: '1px solid rgba(255,255,255,0.04)' }}>
-            All projections are estimates. Anomaly-based savings reference detected events.
-            Best-practice items use industry benchmarks. Actual results depend on site conditions and implementation quality.
+            All projections are estimates built on the stated assumptions. Score points are illustrative weights set by this
+            simulator, not results of the RE:GEN Score formula. Actual results depend on site conditions and implementation.
           </div>
         </div>
       </div>

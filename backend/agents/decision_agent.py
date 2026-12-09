@@ -1,6 +1,6 @@
-# Gemini is used ONLY to generate the following narrative field: top_action_explanation.
+# A language model is used ONLY to generate the following narrative field: top_action_explanation.
 # All numeric fields (priority_score, roi, urgency, feasibility, cost_saving_inr) are
-# computed by deterministic Python above the Gemini call.
+# computed by deterministic Python above the model call.
 from core.guardrails import get_disclaimer
 from core.ai_client import ai_status, call_ai
 from typing import Literal
@@ -243,56 +243,29 @@ def generate_decisions(water_result: dict, energy_result: dict, waste_result: di
     priced = [a["cost_saving_inr"] for a in actions if a["cost_saving_inr"] is not None]
     total_potential_saving = round(sum(priced), 2) if priced else None
 
-    # --- AI: explain top-priority action in plain language ---
+    # A model may only choose which approved explanation to show; it writes no text and no figures.
     top_action_explanation = ""
     ai_used = False
     ai_layer = None
     if actions:
         top = actions[0]
-        environment_label = f"{top['env_impact_score']:.1f}/10" if top["env_impact_score"] is not None else "unquantified"
-        cost_label = f"Rs. {top['cost_saving_inr']:.0f}" if top["cost_saving_inr"] is not None else "unavailable"
-        fallback_explanation = (
-            f"Prioritised based on composite score {top['priority_score']}: "
-            f"urgency {top['urgency']}/10, estimated reporting-period saving {cost_label}, "
-            f"environmental impact {environment_label}."
+        approved = {
+            "compare_baselines": "Review comparable observations to determine whether the deviation persists.",
+            "check_operating_context": "Check the recorded operating conditions with authorized staff before selecting an intervention.",
+        }
+        if top["domain"] == "Facilities":
+            approved["review_shared_observations"] = "Compare both resources with an operating log before attributing the exceptions to a shared cause."
+        text, used = call_ai(
+            f"Choose one explanation focus for the proposed {top['domain']} investigation. "
+            f"Use only one eligible focus: {', '.join(approved)}. Return only JSON.",
+            schema=DecisionFocus,
         )
-        prompt = f"""You are a sustainability decision analyst. In exactly 2 clear sentences, explain to a sustainability officer WHY this action must be done FIRST.
-
-Action: {top['recommended_action']}
-Domain: {top['domain']}
-Urgency level: {top['urgency_label']} ({top['urgency']}/10)
-Estimated reporting-period saving: {cost_label}
-Environmental impact: {environment_label}
-Priority score: {top['priority_score']}
-Estimated payback: {top['roi'].get('payback_months','N/A')} months
-
-Rules:
-- Say "estimated" for all financial values
-- Reference the specific numbers above
-- Keep the action proposed and conditional on authorized staff review. Do not add deadlines or claim savings.
-- Do not use: revolutionary, powerful AI, real-time intelligence, next-generation"""
-
-        historical = any(resource.get("is_uploaded") for resource in resources.values())
-        if historical:
-            approved = {
-                "compare_baselines": "Review comparable observations to determine whether the deviation persists.",
-                "check_operating_context": "Check the recorded operating conditions with authorized staff before selecting an intervention.",
-            }
-            if top["domain"] == "Facilities":
-                approved["review_shared_observations"] = "Compare both resources with an operating log before attributing the exceptions to a shared cause."
-            text, used = call_ai(
-                f"Choose one explanation focus for the proposed {top['domain']} investigation. "
-                f"Use only one eligible focus: {', '.join(approved)}. Return only JSON.",
-                schema=DecisionFocus,
-            )
-            try:
-                selected = DecisionFocus.model_validate_json(text).focus if used else None
-            except ValueError:
-                selected = None
-            ai_used = selected in approved
-            top_action_explanation = approved[selected] if ai_used else top["recommended_action"]
-        else:
-            top_action_explanation, ai_used = call_ai(prompt, fallback_explanation)
+        try:
+            selected = DecisionFocus.model_validate_json(text).focus if used else None
+        except ValueError:
+            selected = None
+        ai_used = selected in approved
+        top_action_explanation = approved[selected] if ai_used else top["recommended_action"]
         top["ai_priority_explanation"] = top_action_explanation
         top["ai_enhanced"]             = ai_used
         ai_layer = ai_status() if ai_used else {"available": False, "provider": None, "model": None, "layer": "Rule-based (deterministic)"}

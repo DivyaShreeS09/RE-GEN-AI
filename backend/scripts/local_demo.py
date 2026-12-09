@@ -33,7 +33,8 @@ def register_session(app, signer):
             raise HTTPException(403, "Local development browser required.")
         issued = int(time.time())
         claims = dict(iss="regen-local-demo", aud="regen-local-demo", sub="synthetic-staff",
-                      app_metadata={"tenant_id": "synthetic-local-facility", "regen_role": os.getenv("REGEN_DEMO_ROLE", "staff")},
+                      app_metadata={"tenant_id": "synthetic-local-facility", "regen_role": os.getenv("REGEN_DEMO_ROLE", "staff"),
+                                    "regen_sites": "*"},
                       iat=issued, exp=issued + 900)
         from fastapi.responses import JSONResponse
         return JSONResponse({"access_token": jwt.encode(signer, claims).decode(), "expires_in": 900},

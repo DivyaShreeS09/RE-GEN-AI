@@ -2,16 +2,6 @@ import { useEffect, useState } from 'react'
 import { Droplets, Zap, Leaf, AlertTriangle, TrendingUp, DollarSign, TrendingDown, CheckCircle, Activity, Car, Home, Plane } from 'lucide-react'
 import RegenScoreGauge from './RegenScoreGauge'
 import useCountUp from '../hooks/useCountUp'
-import { getHistory } from '../api'
-
-// Demo mode has no persisted run history of its own, so we seed a plausible
-// improving trend to demonstrate the Score History chart during a walkthrough.
-// Upload mode never uses this — it always fetches real history from the backend.
-const DEMO_HISTORY = [
-  { regen_score_before: 41, regen_score_after: 55 },
-  { regen_score_before: 46, regen_score_after: 60 },
-  { regen_score_before: 52, regen_score_after: 67 },
-]
 
 function ScanTimeline({ anomalyAvailable }) {
   const SCAN_STAGES = [
@@ -389,9 +379,9 @@ function AnnualProjectionStrip({ projections }) {
       <div className="flex items-center gap-2 mb-4">
         <TrendingUp className="w-4 h-4 text-yellow-400" />
         <h3 className="text-xs font-bold text-yellow-400 uppercase tracking-widest">
-          Annual Projection (52-Week Estimate)
+          Annual Projection (conditional)
         </h3>
-        <span className="ml-auto text-xs text-slate-600">Assumes same weekly loss rate with no intervention applied</span>
+        <span className="ml-auto text-xs text-slate-600">Assumes the {projections.period_days || 7}-day window repeats all year unchanged</span>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
@@ -476,16 +466,6 @@ export default function CommandCenterDashboard({ data, planData, uploadResult })
   const analysisMeta  = uploadResult?.analysis_metadata || null
   const anomalyAvailable = !isUploadMode || (analysisMeta?.anomaly_detection_available !== false)
 
-  const [historyRuns, setHistoryRuns] = useState([])
-  useEffect(() => {
-    if (!isUploadMode) {
-      setHistoryRuns(DEMO_HISTORY)
-      return
-    }
-    if (!uploadResult?.org_name) return
-    getHistory(uploadResult.org_name).then(r => setHistoryRuns(r.data?.runs || [])).catch(() => {})
-  }, [isUploadMode, uploadResult?.org_name])
-
   const silent_losses  = data?.silent_losses
   const water_summary  = data?.water_summary
   const energy_summary = data?.energy_summary
@@ -545,7 +525,6 @@ export default function CommandCenterDashboard({ data, planData, uploadResult })
           improvement={regen_score?.improvement || 0}
           rating={regen_score?.target_rating || 'N/A'}
           analysisMeta={analysisMeta}
-          history={historyRuns}
         />
       </div>}
 
@@ -640,13 +619,13 @@ export default function CommandCenterDashboard({ data, planData, uploadResult })
             value={`₹${animSavings.toLocaleString()}`}
             unit=""
             color="#00ff88"
-            sublabel="Water leakage + after-hours energy (analysis window)"
+            sublabel="Water and energy above baseline (analysis window)"
             trend="down"
             story={{
               what:   `Utilities losing an estimated ₹${totalSavings.toFixed(0)} during the analysis window.`,
-              why:    'Anomaly detection flagged water leakage and after-hours energy consumption.',
-              next:   'Dispatch maintenance; deploy smart timers within 7 days.',
-              impact: `Addressing detected issues could recover ₹${totalSavings.toFixed(0)}/week.`,
+              why:    'A baseline rule flagged use above what is usual for that context. Causes are unconfirmed.',
+              next:   'Have maintenance check the flagged periods.',
+              impact: `Up to ₹${totalSavings.toFixed(0)} per comparable window, only if the excess proves avoidable.`,
             }}
           />
         ) : (
@@ -662,36 +641,36 @@ export default function CommandCenterDashboard({ data, planData, uploadResult })
         )}
         <StatCard
           icon={<Droplets className="w-5 h-5" />}
-          label={anomalyAvailable ? 'Water at Risk (Leakage)' : 'Water Consumption'}
+          label={anomalyAvailable ? 'Water Above Baseline' : 'Water Consumption'}
           value={animWater.toLocaleString()}
           unit="L"
           color={anomalyAvailable ? '#00e5ff' : '#64748b'}
           sublabel={anomalyAvailable
-            ? `Severity: ${water_summary?.severity?.toUpperCase() || 'N/A'} — anomaly detected`
+            ? `Severity: ${water_summary?.severity?.toUpperCase() || 'N/A'} — cause unconfirmed`
             : 'Period total — leak detection unavailable at this resolution'}
           trend={anomalyAvailable ? 'down' : null}
           story={anomalyAvailable ? {
-            what:   `${waterLiters.toLocaleString()} litres detected as anomalous flow.`,
-            why:    'Night-flow anomalies signal pipe leak or valve failure.',
-            next:   'Shut isolation valve; schedule pipe inspection this week.',
-            impact: `Fixing leaks saves approx. ₹${waterCost.toFixed(0)}/week.`,
+            what:   `${waterLiters.toLocaleString()} litres above the contextual baseline.`,
+            why:    'It may be a leak, a running fixture or planned use.',
+            next:   'Inspect the flagged zones and periods.',
+            impact: `Reference value ₹${waterCost.toFixed(0)} for the analysis window; not a verified saving.`,
           } : null}
         />
         <StatCard
           icon={<Zap className="w-5 h-5" />}
-          label={anomalyAvailable ? 'Energy Wasted (After-Hours)' : 'Energy Consumption'}
+          label={anomalyAvailable ? 'Energy Above Baseline' : 'Energy Consumption'}
           value={anomalyAvailable ? animEnergy : animEnergy.toLocaleString()}
           unit="kWh"
           color={anomalyAvailable ? '#eab308' : '#64748b'}
           sublabel={anomalyAvailable
-            ? `Severity: ${energy_summary?.severity?.toUpperCase() || 'N/A'} — after-hours anomaly`
+            ? `Severity: ${energy_summary?.severity?.toUpperCase() || 'N/A'} — cause unconfirmed`
             : 'Period total — after-hours detection unavailable at this resolution'}
           trend={anomalyAvailable ? 'down' : null}
           story={anomalyAvailable ? {
-            what:   `${energyKwh.toFixed(1)} kWh consumed after-hours in unoccupied zones.`,
-            why:    'HVAC and lighting running past operational hours.',
-            next:   'Install smart timer switches and auto-off protocols.',
-            impact: `After-hours shutdown saves approx. ₹${energyCost.toFixed(0)}/week.`,
+            what:   `${energyKwh.toFixed(1)} kWh above the contextual baseline.`,
+            why:    'It may be equipment left running or planned activity.',
+            next:   'Check what was running in the flagged periods.',
+            impact: `Reference value ₹${energyCost.toFixed(0)} for the analysis window; not a verified saving.`,
           } : null}
         />
         <StatCard
@@ -718,7 +697,7 @@ export default function CommandCenterDashboard({ data, planData, uploadResult })
           sublabel="CO2 absorption analogy (educational estimate)"
           trend="up"
           story={{
-            what:   `CO2 saving equals what ${impact?.trees_equivalent || impact_summary?.trees_equivalent || 0} trees absorb weekly.`,
+            what:   `CO2 saving equals what ${impact?.trees_equivalent || impact_summary?.trees_equivalent || 0} trees would offset (reference factor).`,
             why:    'Tree-equivalent is a widely-understood sustainability communication metric.',
             next:   'Use in sustainability communications and SDG reports.',
             impact: 'Reinforces ESG commitments to stakeholders.',

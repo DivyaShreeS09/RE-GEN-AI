@@ -9,7 +9,7 @@ import pytest
 # Configure before collection imports main or SQLAlchemy.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 _test_dir = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2], prefix=".regen-test-", ignore_cleanup_errors=True)
-os.environ.update(RATELIMIT_ENABLED="false", REGEN_ENV="test", REGEN_AI_PROVIDER="offline", GEMINI_API_KEY="", GROQ_API_KEY="", GEMINI_MODEL="fixture-model",
+os.environ.update(RATELIMIT_ENABLED="false", REGEN_INTEL_CACHE_TTL_S="0", REGEN_ENV="test", REGEN_AI_PROVIDER="offline", GEMINI_API_KEY="", GROQ_API_KEY="", GEMINI_MODEL="fixture-model",
                   SLACK_WEBHOOK_URL="", DATABASE_URL=f"sqlite:///{Path(_test_dir.name).as_posix()}/runs.db")
 _pg_schema = None
 
@@ -88,7 +88,22 @@ def _offline_connect_ex(sock, address):
     return _original_connect_ex(sock, address)
 
 
+def _enforce_column_lengths():
+    """SQLite ignores VARCHAR lengths that PostgreSQL enforces; make the default test run fail the same way."""
+    from sqlalchemy import String, event
+    from sqlalchemy.orm import Session
+
+    @event.listens_for(Session, "before_flush")
+    def check(session, context, instances):
+        for row in list(session.new) + list(session.dirty):
+            for attribute in row.__mapper__.column_attrs:
+                column, value = attribute.columns[0], row.__dict__.get(attribute.key)
+                if isinstance(column.type, String) and column.type.length and isinstance(value, str) and len(value) > column.type.length:
+                    raise AssertionError("%s.%s holds %d characters, limit %d" % (type(row).__name__, attribute.key, len(value), column.type.length))
+
+
 def pytest_configure(config):
+    _enforce_column_lengths()
     from sqlalchemy.engine import make_url
     test_url = make_url(os.environ["DATABASE_URL"])
     print("\nTest database engine:", test_url.get_backend_name())
@@ -140,9 +155,11 @@ def signing_key():
 def token_for(signing_key):
     from google.auth import jwt, crypt
     import time
-    def issue(tenant="fixture", role="staff", subject="fixture-user"):
+    def issue(tenant="fixture", role="staff", subject="fixture-user", sites="*"):
         now = int(time.time())
-        payload = dict(iss="fixture-issuer", aud="fixture-audience", sub=subject, exp=now+600, iat=now,
-                       app_metadata={"tenant_id": tenant, "regen_role": role})
+        metadata = {"tenant_id": tenant, "regen_role": role}
+        if sites is not None:
+            metadata["regen_sites"] = sites
+        payload = dict(iss="fixture-issuer", aud="fixture-audience", sub=subject, exp=now+600, iat=now, app_metadata=metadata)
         return "Bearer " + jwt.encode(crypt.RSASigner(signing_key), payload).decode()
     return issue

@@ -9,7 +9,7 @@ from functools import lru_cache
 
 from core.market_valuation import (
     value_pathway,
-    convert_quantity, number,
+    number,
 )
 
 DEFAULT_PATH = (
