@@ -1,5 +1,5 @@
 import RecoveryIntelligence, { MissionBudget } from './RecoveryIntelligence'
-import { refreshRecoveryMission, executeAnalysisMission, readExecutionJob } from '../api'
+import { refreshRecoveryMission, executeAnalysisMission, readExecutionJob, runExecutionJob, workersMode } from '../api'
 import { useEffect, useRef, useState } from 'react'
 import { readBusinessChannels, clarifyMaterial, createMission, readMission, updateMission, downloadPassport, openMaterialMissions, groupMissions, requestFacilityReview, saveMaterialPhoto, startAnalysisMission, advanceAnalysisMission } from '../api'
 
@@ -132,6 +132,8 @@ export default function RecoveryMission({ analysisId, opportunity, openedMission
       localStorage.setItem('regen-job-' + mission.id, data.id)
       setJobId({missionId: mission.id, id: data.id})
       setNotice('Investigation: ' + data.status)
+      // With no background worker the member's own request runs it now, under their authorization; nothing waits in a queue.
+      if (await workersMode() === 'manual') await runExecutionJob(data.id)
     } catch {
       setError('Execution paused. Committed checkpoints remain saved.')
 
@@ -205,6 +207,7 @@ export default function RecoveryMission({ analysisId, opportunity, openedMission
 
   return <section className="glass p-5 my-6" aria-label="Recovery mission">
     <h2 className="text-xl font-bold mb-4">Waste-to-Wealth recovery mission</h2>
+    {mission?.inputs?.material && <p className="text-sm text-slate-300 mb-3">Open mission: {mission.inputs.material} · {mission.inputs.quantity_g} g · {mission.inputs.condition}</p>}
     <form onSubmit={submit} className="grid gap-3 md:grid-cols-2">
       <label>Material <input defaultValue={opportunity?.material} name="material" maxLength={160} required /></label>
       <label>Condition <input defaultValue={opportunity?.condition} name="condition" maxLength={160} required /></label>
@@ -252,7 +255,7 @@ export default function RecoveryMission({ analysisId, opportunity, openedMission
               type="button"
               disabled={busy}
               onClick={refreshRecovery}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-white disabled:opacity-50"
+              className="rounded-lg bg-emerald-700 px-4 py-2 text-white disabled:opacity-50"
             >
               {busy ? 'Processing...' : 'Re-evaluate recovery opportunities'}
             </button>

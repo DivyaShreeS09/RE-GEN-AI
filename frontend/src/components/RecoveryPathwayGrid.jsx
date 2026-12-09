@@ -278,7 +278,7 @@ function Services({ route, researching }) {
             )}
 
             {service.quote_expires && (
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-400">
                 Quote expires: {service.quote_expires}
               </p>
             )}
@@ -334,7 +334,7 @@ function Services({ route, researching }) {
             href="https://www.openstreetmap.org/copyright"
             target="_blank"
             rel="noreferrer"
-            className="text-[10px] text-slate-500"
+            className="text-[10px] text-slate-400"
           >
             OpenStreetMap contributors, ODbL
           </a>
@@ -346,7 +346,7 @@ function Services({ route, researching }) {
             Search Google Maps · {link.label} <ExternalLink size={12} />
           </a>)}
         </div>}
-        <p className="text-[11px] text-slate-500">
+        <p className="text-[11px] text-slate-400">
           Confirm acceptance through responsible adults or authorized facility staff before arranging a handover.
         </p>
       </div>
@@ -522,7 +522,7 @@ export default function RecoveryPathwayGrid({ item }) {
         </div>
       )}
 
-      <div className="flex items-start gap-2 text-xs leading-relaxed text-slate-500">
+      <div className="flex items-start gap-2 text-xs leading-relaxed text-slate-400">
         <Info size={15} className="shrink-0" />
         <p>
           Financial estimates are not guaranteed earnings.

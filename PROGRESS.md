@@ -159,3 +159,254 @@ Following the environment clarification, the workspace fixture was stopped with 
 ## Remaining external acceptance
 
 An authorized facility operator needs to configure the hosted identity provider and tenant claims, import reviewed locality evidence, verify partners and obtain independent handover evidence. Qualified staff must supply and calibrate real meters and confirm any maintenance outcomes. Before release, validate factor sources and dates, set facility retention, exercise hosted HTTPS, proxy limits, certificate rotation, backups and restore in authorized staging. No cloud AI calls, partner outreach, hardware actuation, push or deployment occurred.
+
+## Universal facility platform (2026-12-06)
+
+Scope: configuration-driven facility model, versioned hardware interface, reference gateway and virtual simulator on the existing React/FastAPI/PostgreSQL architecture. No push, merge, deployment, paid service or cloud AI call occurred. README.md hash unchanged (543daa36...).
+
+| Task | Status | Evidence |
+|---|---|---|
+| UF-01 Facility engine | PASS in fixtures | `core/facility.py`, `data/facility_templates.json`. Eight suggestion-only templates (no operational data), editable custom templates, Tenant -> Site -> Zone (depth 12) -> Asset -> Device, validated versioned site configuration (type, address, PIN, IANA timezone, ISO currency, units, context, schedules, holidays, streams, validity-period tariffs, thresholds, retention policy, modules, KPIs), optimistic version control, maintenance records. A custom plant was configured through the API only (test). |
+| UF-02 Schema | PASS on SQLite; PostgreSQL BLOCKED | Additive revision 4 (`core/schema.py`): `facility_*`, `hw_*` tables, composite `(tenant, id)` foreign keys, check constraints, range/tenant indexes. Revision 1-3 databases upgrade with data intact (tests). PostgreSQL DDL compiles (offline test); live PostgreSQL run not executed, see blockers. |
+| UF-03 Hardware interface | PASS in fixtures | `core/hardware.py`, `core/units.py`. Single-use enrollment, hashed rotatable/revocable credentials, heartbeat and health, calibration records, 17 quantities plus bounded custom metrics, counter/interval/instant/state kinds, unit normalisation, batched idempotent ingestion, batch replay protection, duplicate/conflict/late handling, clock-drift and future/old timestamp checks, counter reset and rollover, per-device rate limits, keyset pagination, CSV export, 15-minute rollups folding to hour/day/month in site timezone, retention. Legacy `/devices/{id}/observations` now analyses a 30-day indexed window (up to 50,000 rows); `limit` only bounds the returned tail. |
+| UF-04 Gateway | PASS in fixtures | `scripts/reference_gateway.py`: durable SQLite buffer, frozen batches, backoff, Retry-After, reboot recovery, lost-reply replay, paused-on-401, dead letters. |
+| UF-05 Simulator | PASS in fixtures | `scripts/simulator.py`: university, apartment, hotel and custom profiles; leak, tank overflow/low level, pump runtime, abnormal power, outage, network interruption, duplicates, late data, counter reset, calibration failure, malformed and unauthorised requests; seeded and replayable; simulated sites/devices isolated and flagged. Not evidence of physical hardware. |
+| UF-06 Guide | Done | `docs/FACILITY_AND_HARDWARE_GUIDE.md` (deployment, configuration, hardware contract, acceptance gates). |
+
+### Tests executed
+
+| Command | Result |
+|---|---|
+| `backend\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider` (baseline before changes) | 259 passed, 8.4 s |
+| Same, final, isolated SQLite | 324 passed, 1 skipped (PostgreSQL-only composite foreign key test), 3 library warnings, 53.6 s |
+| Frontend with Node 22.22.0 (`.regen-verification/node`): `npm run lint`, vitest, vite build | lint clean, 29 passed, build passed |
+| Frontend with installed Node 26.13.1 | 4 RecoveryMission tests fail (`localStorage.clear` undefined, Node 26 global conflicts with jsdom). Environmental and unrelated to this change; Node 22.22.0 passes. |
+| `git diff --check` | no whitespace errors (only CRLF notices) |
+
+### Limitations and unresolved
+- PostgreSQL suite not run: `REGEN_TEST_POSTGRES_DSN` was not available to this session. Run it before release; the composite-key test and all new tests are designed to run unchanged.
+- Rate limits are per process. Facility unit preferences and tariffs are stored and validated but not yet applied to telemetry cost calculations (no financial figure is invented). Existing upload analysis and demo data remain campus-flavoured; `org_type` is free text and the new engine does not yet drive the legacy upload pipeline. No frontend screen for facility setup was added; the API is complete.
+- Hardware gates unchanged: calibrated physical meters, witnessed reference comparison, network-unplug drill on a real device, physical credential rotation, authorised staging restore, hosted HTTPS and proxy limits.
+
+
+## Operational platform continuation (2026-12-06)
+Scope: context-aware intelligence, continuous monitoring, work orders and verified outcomes, universal frontend, agent safety, security and privacy, production infrastructure, end-to-end scenarios.
+
+### Delivered
+| Area | Evidence in the repository |
+|---|---|
+| Intelligence (Phase 1) | `core/intelligence.py`: deterministic context baselines (median/MAD per scheduled/weekend/hour), water balance, tank, pump, solar, tariff-aware money (insufficient_data without a dated tariff), comparable-day forecasts with backtest. `tests/test_intelligence.py` |
+| Monitoring (Phase 2) | `core/monitoring.py`, `scripts/monitor_worker.py`: persistent alerts, dedup, hysteresis, cooldown, escalation, acknowledge/assign/resolve, idempotent runs, heartbeat, in-app then webhook/email notifications with retry and dead state. `tests/test_monitoring.py` |
+| Work orders and outcomes (Phase 3) | `core/workorders.py`: lifecycle with human approval and measured before/after verification; projected benefit, avoided cost, waste revenue, expense and verified saving kept separate; control policy reports physical control disabled. `tests/test_workorders.py` |
+| Frontend (Phase 4) | `frontend/src/components/ops/` (onboarding wizard, site selector, live dashboard, topology, alerts, work orders, assets and devices, waste recovery, reports, settings), `opsApi.js`; demo banner on the legacy campus results. `src/tests/ops.test.jsx` |
+| Agent safety (Phase 5) | `core/agent_safety.py`: untrusted-text sanitising, schema-validated explanations, number-checking, deterministic fallback, consent gate. `tests/test_agent_safety.py` |
+| Security (Phase 6) | `Member` site scope (`regen_sites` claim), `core/netguard.py` SSRF guard, redacted JSON logs, security headers, token-gated `/metrics`. `tests/test_security_scope.py` |
+| Infrastructure (Phase 7) | schema revision 5 (additive), `core/config_check.py`, `compose.release.yaml` monitor service and limits, `ops/backup.sh`, `ops/restore.sh`, `ops/nginx-tls.conf.example`, `docs/OPERATIONS.md` |
+| End to end (Phase 8) | `tests/test_end_to_end.py`: university leak, apartment tank overflow, hotel pump runtime, custom high power; each creates the facility by configuration, registers a virtual device, ingests, detects, reviews a work order and builds a report |
+
+### Commands executed and results
+| Command | Result |
+|---|---|
+| `backend\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider` (SQLite, final) | 371 passed, 1 skipped (PostgreSQL-only composite foreign key test), 3 warnings, 136.8 s |
+| Same with `REGEN_TEST_POSTGRES=1` against a private PostgreSQL 17.12 scratch cluster (port 5433) | 372 passed, 3 warnings, 184.8 s; fixture schemas remaining: 0 |
+| Frontend, Node 22.22.0: `npm run lint` | 0 errors; only react-refresh warnings for files that export helpers next to components |
+| `npm run test` (vitest) | 40 passed in 6 files (29 existing, 11 new) |
+| `npm run build` | passed |
+| `npm audit --omit=dev` | 0 vulnerabilities |
+| `docker compose -f compose.release.yaml config -q` (scratch env files) | valid |
+| `bash -n ops/backup.sh ops/restore.sh` | syntax valid |
+| README.md sha256 | unchanged (543daa36...b101e) |
+
+### Defects found and fixed during this work
+Per-device rate limit tripping bulk test ingestion (fixture raises the limit); duplicate-name and PIN requirements in tests; timezone-naive/aware mismatch in bulk updates; schedule `next_run_at` default drifting after `now`; reports omitting work orders created after the period; frontend `api.js` missing the `http`, `isSignedIn` and `sessionClaims` exports (caught by the production build); a revision expectation in an older persistence test.
+
+### Limitations and unresolved
+- No physical hardware, real SMTP/webhook receiver, real TLS certificate or production restore was exercised; none of that is claimed. Simulated sites are labelled SIMULATED.
+- `ops/backup.sh` and `ops/restore.sh` were syntax-checked only.
+- Not browser-smoke-tested; the UI is covered by lint, build and vitest only.
+- The legacy Digital Twin, Heatmaps, War Room, Action Plan, RE:GEN Score and Impact pages still run on demo or uploaded data and are now explicitly labelled as a demonstration; facility-driven equivalents live under Facility Operations. They were not rewritten.
+- Agent/mission architecture was audited and given validated, bounded explanation paths; it was not rewritten.
+- Webhook guard has a DNS-rebinding window between check and connect (see docs/OPERATIONS.md).
+- `pip-audit` is not installed in this environment; the Python dependency audit was not run.
+- Per-process rate limits remain.
+
+## Independent audit and corrective pass (2026-12-06/07)
+
+Full report: `docs/AUDIT_REPORT.md` (findings, acceptance matrix, measured performance, release decision, checklists, commands). This section supersedes the earlier limitation lines about syntax-only backup scripts and the missing dependency audit.
+
+**Final regression (after the last code change).** SQLite: `REGEN_TEST_POSTGRES=0 backend\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider` -> 397 passed, 2 skipped (both PostgreSQL-only tests), 181.8 s. PostgreSQL 17.12 (private scratch cluster, port 5433, `REGEN_TEST_POSTGRES=1`) -> 399 passed, 240.6 s, fixture schemas remaining 0. Frontend (Node 22.22.0, npm 11.20.0 - not the 11.21.3 the instructions name): lint 0 errors, vitest 40 passed, build passed, `npm audit --omit=dev` 0 vulnerabilities. `pip-audit -r backend/requirements.txt`: no known vulnerabilities after the pin upgrade. README.md sha256 unchanged.
+
+| Finding fixed | Evidence |
+|---|---|
+| F1 global per-IP limit (120/min, incl. telemetry, shared bucket behind the proxy) | measured 120 x 200 / 80 x 429 before; `core/ratelimit.py`; 300/min per real client, spoof-resistant; `tests/test_ratelimit.py` |
+| F2 hourly buckets merged two hours at DST fall-back | reproduced 24 buckets/double value; fixed; `tests/test_audit_calculations.py` |
+| F3 live intelligence 2.7-3.6 s / 940 KB at 1,000 devices saturated one process | profile (7,010 statements); single-flight stale-while-revalidate cache, `REGEN_API_WORKERS`; load runs B and C |
+| F4 requests hung >=15 s while the database was down | `scripts/chaos_db_outage.py`; pool_pre_ping + 5 s connect timeout; 503 in ~5 s, recovery 1.3 s |
+| F5 release compose could not provide the signing certificate | cert bind mount; real stack started in production mode |
+| F6 frontend nginx overwrote X-Forwarded-Proto/For (HTTPS-required check, client address) | inspection; fixed; real stack: plain HTTP 400, proxy header 200 |
+| F7 starlette 0.37.2 and python-multipart 0.0.22 vulnerable | pins to fastapi 0.165.2, starlette 1.10.0, python-multipart 0.0.34; suite and release stack re-run |
+| F8 default observation query hid readings accepted up to 2 min ahead | intermittent failure investigated; default end = now + tolerance; new test |
+
+Executed drills: release stack built and run in production mode (twice, before and after the dependency upgrade); `ops/backup.sh` and `ops/restore.sh` executed; live database destroyed and restored (1,257 observations before and after); failed PostgreSQL migration rolls back atomically (test); worker kill with real processes (0 duplicate windows); 1,000-device load runs (P95 < 500 ms for all dashboard classes and for telemetry at ~33 batches/s; telemetry P95 637 ms at ~66 batches/s; 218,196 observations over 300 s, 0 errors, integrity sample 0 mismatches).
+
+Remaining (see AUDIT_REPORT.md section 7): ingest capacity limit between 33 and 66 batches/s on 4 workers, intelligence/report recompute from raw rows, daily totals accept 20 of 24 hours, per-process limits, DNS rebinding, UI never run in a browser, legacy demo pages, no high availability, F6 pre-fix failure not reproduced.
+
+## Final hardening (2026-12-07) - checkpoint 1: performance
+
+PostgreSQL 17.12, 4 API processes, 1,000 devices, 100 dashboard identities, same machine for load generator, API and database; no monitoring worker running during the load.
+
+| Run | Telemetry rate | Telemetry P50 / P95 / P99 ms | site_intelligence P95 ms | Errors | Integrity sample (100 devices) |
+|---|---|---|---|---|---|
+| Previous B (120 s) | ~33 batches/s | 56.7 / 291.6 / 597.6 | 466.1 | 1 transport | 0 mismatches |
+| Hardened B (120 s) | 33.3 batches/s | 20.6 / 83.4 / 300.5 | 62.8 | 0 | 0 mismatches |
+| Previous C (300 s) | 65.9 batches/s | P95 637.5, P99 969.9 (target missed) | 330.6 | 0 | 0 mismatches |
+| Hardened C (300 s) | 66.5 batches/s | 22.4 / 62.3 / 126.4 | 32.9 | 1 transport in 19,960 | 0 mismatches |
+
+Run C: 220,176 observations accepted, 0 deadlocks, no traceback in the API log. Every route showed a maximum of 3.6-4.6 s (cause not determined). The resource sampler did not write its file for run C, so no CPU/memory figures for it. Nothing above 66.5 batches/s was tested.
+
+## Final hardening - checkpoint 2: browser acceptance
+
+`.regen-verification/browser_release_20261207.py` (headless Edge over CDP, real API, monitoring and mission workers, PostgreSQL database, synthetic data): all four facility types. Defects it found, all fixed and retested: live dashboard crashed (missing import); topology crashed on any site with zones and subzones were missing from pickers; "Evaluate now" returned 500 on PostgreSQL (39 characters into a 32-character column); no configuration could be saved from the UI (required comment not sent) and a save would have erased template, units, holidays, streams, KPIs and threshold zones; only one waste receipt per tenant per day could be verified (500); concurrent requests discarded rate-limit allowance; Waste-to-Wealth mission workspace had no entry point; date fields had no keyboard focus ring; four low-contrast text styles; React null-input warnings; "[object Object]" stream hint; heatmap legend inverted; footer claimed simulated data on real-source facilities. Lint now rejects undefined names; SQLite tests now enforce column lengths.
+
+## Final hardening - checkpoint 3: acceptance (2026-12-07)
+
+**Final regression.** `cd backend; REGEN_TEST_POSTGRES=0 .venv/Scripts/python.exe -m pytest tests -q -p no:cacheprovider` -> 492 passed, 2 skipped. Same with `REGEN_TEST_POSTGRES=1` (private scratch cluster) -> 494 passed, 0 fixture schemas left. Frontend (Node 22.22.0, npm 11.20.0): `npm test` 52 passed, `npm run lint` exit 0, `npm run build` ok, `npm audit` 0. Browser acceptance 43/43. Hardware contract 18/18. README sha256 unchanged.
+
+**Soak** (`.regen-verification/soak_20261207.py`, 45 min, release stack over TLS, 200 devices, four scripted interruptions): 36,180 of 36,180 readings per metric, 0 duplicate alerts, 0 server errors in steady phases; backend 759-783 MiB, 912 MiB at the end (cause not determined).
+
+**Found and fixed after the soak:** one large-site evaluation peaked at 1,222 MiB against a 1 GiB backend limit (now 419 MiB; limits raised); the frontend returned 502 after a backend upgrade; `GET /v1/sites` showed `config_version: null`; long tracebacks lost the exception line. The soak and load runs were not repeated after these fixes.
+
+**Decision:** conditional go for staging and a supervised pilot; no-go for unattended or commercial production. Disposition of every earlier finding, remaining defects and blockers: `docs/AUDIT_REPORT.md`. Nothing committed, pushed or deployed.
+
+## Release-candidate closure, latency investigation and software freeze (2026-12-07/08)
+
+**Fixed.** Critical: the release backend ran out of threads under load (9,677 of 18,564 batches failed with 500). Also database connection headroom, alerts clearing after a partial evaluation, heartbeat during maintenance, duplicate low-tank alerts (including a race found by the soak), and silent worker and gateway failures.
+
+**Measured.** Memory: no leak (allocator retention that levels off; up to 590 MiB per API process with a 1,000-device site). 45-minute soak: 36,190 of 36,190 readings per metric. Latency: telemetry P95 < 500 ms in 3 of 3 runs at 17 batches/s, 3 of 4 at 33, 5 of 10 at 66, always with accepted = stored. Tail consistent with single API processes saturating a core, uneven connection spread and swinging CPU speed; the first session's multi-second stalls did not recur and their cause is not established. No architectural change.
+
+**Frozen configuration.** 4 API processes, pool 10+10, `max_connections=200`; pilot envelope up to 17 batches/s. Final checks: `REGEN_TEST_POSTGRES=0 python -m pytest tests -q -p no:cacheprovider` -> 505 passed, 2 skipped; `REGEN_TEST_POSTGRES=1` (private scratch cluster on 127.0.0.1:5433/regen_test) -> 507 passed, 0 fixture schemas left; frontend (Node 22.22.0, npm 11.20.0, not the required 11.21.3) 52 tests passed, lint exit 0 with warnings, build ok; browser acceptance 43/43; hardware contract 18/18; README sha256 unchanged.
+
+Evidence and limits: `docs/AUDIT_REPORT.md`; handover: `docs/HARDWARE_HANDOVER.md`. Nothing committed, pushed or deployed.
+
+## Product UI/UX refinement (2026-12-08)
+
+Frontend work, plus one template data fix. No API, database schema, calculation, authorization or hardware contract version 1 change; no new dependency.
+
+**Changed.**
+- Landing: "Why This Matters" through "Built for India. Scalable to the World." moved from the analysis results to the public landing page (both component files byte-unchanged); both "Explore the Vision" buttons scroll to it; hero wording is no longer campus-only.
+- Sign-in and account: branded sign-in screen, labelled local demonstration entry (development server only), account menu in place of the tenant identifier, expired-session, signed-out and error states.
+- Facility Operations: welcome and empty states, five-step onboarding with a visual hierarchy editor, grouped settings with readable labels, one fixed navigation order, mobile layout.
+- Template fix: the university template suggested "Standard operating hours" twice; the second entry (every day 00:00-23:59) cancelled out-of-hours detection and was removed (`test_templates_suggest_each_schedule_once`).
+
+**Verified.**
+- Frontend (Node 22.22.0, run through `node` directly): `vitest run` 61 passed in 8 files; `oxlint` exit 0 with warnings; `vite build` succeeded.
+- Production build with `VITE_LOCAL_IDENTITY=1` forced: no output file contains the dev-session path, header or screen text.
+- `.regen-verification/browser_ux_20261208.py` (headless Edge, 100% zoom, PostgreSQL): 50 of 50; no overflow, contrast or unnamed-control findings; console errors only from requests the script provokes (422 work-order verification without after-data, 401, 500).
+- Backend full regression: SQLite `python -m pytest tests -q -p no:cacheprovider` 506 passed, 2 skipped; PostgreSQL 17.12 (`REGEN_TEST_POSTGRES=1`, private DSN) 508 passed, 0 fixture schemas left.
+
+**Limitations.** Sign-in was tested against a stand-in identity provider, not a real one. `frontend/Dockerfile` and `compose.release.yaml` pass no `VITE_OIDC_LOGOUT_URL`, so a release build's sign-out does not end the provider session. Existing university facilities keep their two saved schedules. Of the monitoring modules only water and energy change backend behaviour. The landing links "Digital Twin", "War Room" and "Reports" still point to sections that exist only after an analysis. One `vitest` run failed to load all test files with no tests executed; it did not recur and the cause is unknown. No independent accessibility audit.
+
+Nothing committed, pushed or deployed.
+
+## Product parity, Digital Twin, security and code audit (2026-12-08)
+
+**Changed.** Shared schematic 3D Digital Twin for demo, uploaded and facility data (`docs/DIGITAL_TWIN.md`); optional zone placement endpoint `POST /v1/zones/{zone_id}/layout` (administrator, presentation only); removed fabricated demo values; fixed one medium and two low security findings, unscreened model text, and the code-quality items listed in `ACCEPTANCE_AUDIT.md`. No database schema or calculation formula change; no new dependency. API comparison before and after: 133 to 134 operations, only the layout endpoint added, no existing operation or schema changed.
+
+**Verified (final code).**
+- `python -m pytest tests -q -p no:cacheprovider`: SQLite 529 passed, 2 skipped; PostgreSQL 17.12 (`REGEN_TEST_POSTGRES=1`, private DSN) 531 passed, 0 fixture schemas left.
+- Node 22.22.0, run through `node` directly: `vitest run` 74 passed in 9 files; `oxlint` exit 0 with 18 warnings; `vite build` succeeded.
+- `.regen-verification/browser_parity_20261208.py` (headless Edge, PostgreSQL, synthetic data): 54 of 54 across university, apartment, hotel and custom facilities, demo, manual Waste-to-Wealth, upload, adversarial names, roles, mobile and production sign-in. Console errors only from deliberate refusals. The earlier failed runs are kept as `run1.log` to `run4.log`.
+
+**Not done.** Performance, load and soak tests were not repeated: ingestion and calculation paths are unchanged apart from a limit on failed legacy authentication. The running-release hardware contract script was not rerun; compatibility rests on the API comparison and the hardware and gateway tests. Sign-in used a stand-in provider. No live AI inference.
+
+Nothing committed, pushed or deployed.
+
+## Product parity and evidence integrity (2026-12-08)
+
+### Changed
+- One detection rule (`core/detection.py`) for demo, upload and facility; IsolationForest and scikit-learn removed; label columns are never detector inputs. The labelled week moved to `backend/tests/fixtures/`; new synthetic demo files from `scripts/make_demo_data.py` (seeded, 21 days).
+- Facility views in `core/insights.py` with persistent, human-approved investigations; optional sourced emission factors in the site configuration.
+- Model replies for facility explanations are structured and checked against site, signal, quantity, unit and permitted action; all displayed text comes from validated data.
+- Release: `VITE_OIDC_LOGOUT_URL` reaches the build; register-device banner clears; module choices and public wording corrected; lint warnings cleared.
+- Found by browser testing and fixed: one finding listed once per abnormal hour (risking duplicate work orders); findings not naming their meter; an opened recovery mission not naming its material; the recovery page calling facility records simulated.
+
+### Verification actually run (2026-12-08)
+| Check | Result |
+|---|---|
+| Backend, SQLite | 549 passed, 2 skipped |
+| Backend, PostgreSQL 17.12 (disposable loopback cluster) | 551 passed, no fixture schema left |
+| Frontend (Node 22.22.0, run through `node`) | 83 of 83 tests, lint clean, build succeeded |
+| Browser, headless Edge: university, apartment, hotel, custom | 62 of 62 on the fourth run; the text logs of all four runs are kept, screenshots only from the last |
+| Hardware contract on the rebuilt release stack | 18 of 18 |
+| Secret scan, 75 commits and 226 release text files | One placeholder-like URL in `backend/.env.example` history; no other hit |
+
+After the last browser run, one null guard in `RecoveryMission.jsx` and one test expectation changed; frontend tests, lint and build were rerun, the browser run was not.
+
+Commands: `python -m pytest` in `backend/` (PostgreSQL with `REGEN_TEST_POSTGRES=1`); `vitest run`, `oxlint`, `vite build` in `frontend/`; `scripts/evaluate_detection.py --seeds 50`; `.regen-verification/browser_integrity_20261208.py`, `integrity_seed_20261208.py`, `integrity_perf_20261208.py`, `contract_20261207.py`. Raw output: `.regen-verification/integrity_20261208/` (not in Git). Reruns of the test suites and the contract check overwrote their own earlier logs; evidence folders from previous passes were not touched.
+
+### Performance (one machine, sequential requests; latency only, not capacity)
+| Path | 200 devices | 1,000 devices, 14 days (4,032,000 readings) |
+|---|---|---|
+| Cold facility analysis | 0.7 s | 44-51 s (18.9 s over 7 days; earlier record 16-27 s) |
+| Loss map, score, projections, action plan, waste view, from cache | under 0.2 s median | under 0.2 s median |
+| Benchmarking (not cached) | 0.08 s | 13 s |
+| Open an investigation | not measured | 27 s |
+| Upload analysis, validate + detect | 3,024 rows: 0.7 s | 108,000 rows: 22 s |
+
+The release test certificate had expired; a new 7-day local test CA was issued (verification stayed on, expired files kept). Docker Desktop was started for these runs. The test stack was stopped without removing volumes.
+
+## Authorization and detection quality closure (2026-12-09)
+
+Detail, results and open findings: `ACCEPTANCE_AUDIT.md`. No schema migration. Hardware API version 1 unchanged. Nothing committed, pushed or deployed.
+
+### Changed
+- Explicit facility grant (`regen_sites`) required in every token; organization-level routes enforce site membership, creator ownership or organization-wide access.
+- Shared detector: wider threshold, confirmation, hysteresis, gap handling, weekend borrowing. Development, validation, test and stress benchmark added.
+- Uploads count a counter's increase across gaps.
+- Investigations labelled rule-based or AI-assisted; recovery inputs visible; return button to Facility Operations; one unsupported vision figure replaced.
+- Benchmark responses cached after authorization.
+- Found by browser testing and fixed: site recovery missions listed as investigations crashed the War Room.
+
+### Verification actually run (2026-12-09)
+| Check | Result |
+|---|---|
+| Backend, SQLite | 581 passed, 2 skipped |
+| Backend, PostgreSQL 17.12 (disposable loopback cluster) | 583 passed, no fixture schema left |
+| Frontend (Node 22.22.0, run through `node`; npm not invoked) | 85 of 85 tests, lint clean, build succeeded |
+| Browser, headless Edge, four facility types and restricted accounts | 66 of 66 on the second complete run; the first complete run was 56 of 62 and exposed the War Room crash |
+| Hardware contract on the rebuilt release stack | 18 of 18; no error, traceback or 5xx in service logs |
+| Local Ollama, two calls | Both validated |
+
+Commands: `python -m pytest` in `backend/` (PostgreSQL with `REGEN_TEST_POSTGRES=1`); `vitest run`, `oxlint`, `vite build` in `frontend/`; `scripts/detection_benchmark.py`; `.regen-verification/browser_closure_20261209.py`; `.regen-verification/closure_stack_20261209.py contract` and `perf`. Raw output: `.regen-verification/closure_20261209/` and `browser_closure_20261209/` (local, git-ignored).
+
+### Performance (one machine, sequential requests; latency only, not capacity)
+| Path | 200 devices | 1,000 devices |
+|---|---|---|
+| Cold facility analysis | 0.3 to 0.5 s | about 25 s (previous record 44 to 51 s) |
+| Benchmarking, first / repeated | 0.05 s / 0.04 s | 4.8 s / 0.06 s median (previously 13 s every call) |
+| Open an investigation | 0.6 s | 0.1 s with cached analysis |
+| Cached views | under 0.1 s median | under 0.2 s median |
+
+The seeded data was one day older than in the previous run, so cold timings are not a like-for-like comparison. A 108,000-row upload validated in 22 to 28 s (previous record 18 s) with that code path unchanged, so timings on this machine are noisy; the new detection rule added about 1 s of CPU to its analysis (5.9 s against 5.0 s median). The 17 uploads per second envelope was not re-measured: the telemetry ingestion path did not change. The test stack was removed without removing its data volume.
+
+## Final software freeze corrections (2026-12-09)
+
+Detail, results and open findings: `ACCEPTANCE_AUDIT.md`. **Schema revision 7** (additive `access_revocations`). Hardware API version 1 unchanged. Nothing committed, pushed or deployed.
+
+### Changed
+- Background jobs ask the server's revocation record again before running, between investigation steps, before a step or report result is stored; refusals are audited (`core/access.py`, `/v1/access-revocations`).
+- Uploads take a time zone (facility default or editable `Asia/Kolkata`); the analysis engine no longer hardcodes India.
+- Counter-reset semantics aligned between uploads and meter ingestion; hand-calculated tests added.
+- Vision banner figures replaced by qualitative statements; energy card consistent; secondary recovery buttons visible.
+- Test fix: a clock-dependent hardware test now uses yesterday.
+
+### Verification actually run (2026-12-09)
+| Check | Result |
+|---|---|
+| Backend, SQLite | 614 passed, 2 skipped |
+| Backend, PostgreSQL | 616 passed, no fixture schema left |
+| Frontend | 87 of 87 tests, lint clean, build succeeded |
+| Browser | 70 of 70 on the final run |
+| Hardware contract (rebuilt release stack) | 18 of 18 on the rebuilt stack (revision 6 volume migrated to 7); no traceback or 5xx in service logs |
+
+Commands: `python -m pytest` in `backend/` (PostgreSQL with `REGEN_TEST_POSTGRES=1`); `vitest run`, `oxlint`, `vite build` in `frontend/`; `.regen-verification/browser_freeze_20261209.py`; `.regen-verification/closure_stack_20261209.py contract`. No load, soak or detector benchmarks were repeated.

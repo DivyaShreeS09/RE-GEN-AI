@@ -1,0 +1,106 @@
+{
+  "notice": "SYNTHETIC. Injected events for evaluating detection; not detector input.",
+  "seed": 20261005,
+  "start": "2026-10-05",
+  "days": 21,
+  "events": [
+    {
+      "id": "water-sustained-flow",
+      "meter_id": "W-ACAD",
+      "zone": "Academic Block",
+      "resource": "water",
+      "kind": "sustained abnormal water flow",
+      "start": "2026-10-20T20:00:00",
+      "end": "2026-10-22T07:00:00",
+      "extra_per_hour": 55
+    },
+    {
+      "id": "water-sudden-burst",
+      "meter_id": "W-HOSTEL",
+      "zone": "Hostel Block",
+      "resource": "water",
+      "kind": "sudden consumption change",
+      "start": "2026-10-23T14:00:00",
+      "end": "2026-10-23T16:00:00",
+      "extra_per_hour": 500
+    },
+    {
+      "id": "water-before-baseline",
+      "meter_id": "W-CANTEEN",
+      "zone": "Canteen",
+      "resource": "water",
+      "kind": "night flow before any baseline exists",
+      "start": "2026-10-06T01:00:00",
+      "end": "2026-10-06T04:00:00",
+      "extra_per_hour": 60
+    },
+    {
+      "id": "water-small-drip",
+      "meter_id": "W-CANTEEN",
+      "zone": "Canteen",
+      "resource": "water",
+      "kind": "small drip, about 20 % above normal night use",
+      "start": "2026-10-16T23:00:00",
+      "end": "2026-10-17T05:00:00",
+      "extra_per_hour": 1.2
+    },
+    {
+      "id": "energy-off-hours-load",
+      "meter_id": "E-LAB",
+      "zone": "Computer Lab",
+      "resource": "energy",
+      "kind": "unusual off-hours electricity use",
+      "start": "2026-10-14T22:00:00",
+      "end": "2026-10-15T06:00:00",
+      "extra_per_hour": 11
+    },
+    {
+      "id": "energy-sudden-change",
+      "meter_id": "E-LIB",
+      "zone": "Library",
+      "resource": "energy",
+      "kind": "sudden consumption change",
+      "start": "2026-10-22T11:00:00",
+      "end": "2026-10-22T13:00:00",
+      "extra_per_hour": 11
+    },
+    {
+      "id": "energy-weekend-night",
+      "meter_id": "E-ACAD",
+      "zone": "Academic Block",
+      "resource": "energy",
+      "kind": "weekend night load with little weekend history",
+      "start": "2026-10-17T00:00:00",
+      "end": "2026-10-17T06:00:00",
+      "extra_per_hour": 12
+    }
+  ],
+  "not_anomalies": [
+    {
+      "meter_id": "W-ACAD",
+      "kind": "missing readings",
+      "at": [
+        "2026-10-14T10:00:00",
+        "2026-10-14T11:00:00",
+        "2026-10-14T12:00:00",
+        "2026-10-14T13:00:00"
+      ]
+    },
+    {
+      "meter_id": "E-LAB",
+      "kind": "missing readings",
+      "at": [
+        "2026-10-11T09:00:00",
+        "2026-10-11T10:00:00",
+        "2026-10-11T11:00:00"
+      ]
+    },
+    {
+      "meter_id": "E-LIB",
+      "kind": "meter reset",
+      "at": [
+        "2026-10-13T03:00:00"
+      ]
+    }
+  ]
+}

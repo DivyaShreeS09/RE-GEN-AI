@@ -8,8 +8,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ConfigDict
 from core.ai_client import call_ai, ai_status
+from core.claims import rejected
 from core.waste_intelligence import (
-    Pathway, restricted_material, UNSAFE_ACTION
+    restricted_material
 )
 
 
@@ -199,6 +200,11 @@ Keep every text field as short as possible.
             result["canonical_material"] = canonical
             result["search_material"] = result["search_material"].replace("_", " ")
 
+            for field, default in (("condition_assessment", "Confirm condition and composition using a label or facility assessment."),
+                                   ("hidden_opportunity", "Check remaining functional value before discarding or committing to a pathway."),
+                                   ("clarification", "Confirm the material and eligible quantity."), ("composition", "unknown")):
+                if rejected(result.get(field, ""), material):
+                    result[field] = default
             result["grade"] = "unconfirmed"
             result["composition_verified"] = False
             if identity.certainty == "unknown":
@@ -264,10 +270,12 @@ Keep every text field as short as possible.
                 text = " ".join([
                     route["title"],
                     route["action"],
-                    route["limitation"]
+                    route["limitation"],
+                    route["preparation"],
+                    route["recipient_type"]
                 ])
 
-                if UNSAFE_ACTION.search(text):
+                if rejected(text, material):
                     continue
 
                 seen.add(category)

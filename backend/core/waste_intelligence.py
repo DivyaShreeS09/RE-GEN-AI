@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from core.ai_client import call_ai, ai_status
+from core.claims import rejected
 
 
 import re
@@ -53,7 +54,15 @@ TEXTILE_OFFCUTS = re.compile(r"\b(fabric|textiles?|cloth|fibre|fiber|yarn)\b.*\b
                               r"\b(offcuts?|cuttings?|trimmings?|scraps?)\b.*\b(fabric|textiles?|cloth|fibre|fiber|yarn)\b", re.I)
 PLANT_RESIDUE = re.compile(r"\b(stems?|stalks?|husks?|peels?|prunings?|leaves|pomace|(?:nut|coconut) shells?)\b", re.I)
 GROOMING_RESIDUE = re.compile(r"\b(hair waste|salon waste|sweepings|grooming waste)\b", re.I)
-UNSAFE_ACTION = re.compile(r"\b(burn|incinerate|dismantle|melt|acid bath|solvent extraction)\b", re.I)
+DEFAULT_INVESTIGATION = {"hidden_opportunity": "Check remaining functional value before discarding or committing to a pathway.",
+                         "condition_assessment": "Confirm condition and composition using a label or facility assessment."}
+
+
+def screened_investigation(plan, material):
+    """Model free text is shown to staff, so a field the claim screen rejects is replaced."""
+    defaults = dict(DEFAULT_INVESTIGATION, material=material)
+    return {key: default if rejected(getattr(plan, key), material) else getattr(plan, key)
+            for key, default in defaults.items()}
 
 
 
@@ -254,7 +263,7 @@ def practical_candidates(material, condition, restricted):
     return candidates
 
 
-def complete_pathways(fallback, planned, candidates, *, electronic=False):
+def complete_pathways(fallback, planned, candidates, *, electronic=False, material=""):
     by_category = {
         route["category"]: route for route in fallback
         if not candidates or route["category"] in candidates
@@ -267,12 +276,13 @@ def complete_pathways(fallback, planned, candidates, *, electronic=False):
     accepted = set()
     for route in planned:
         text = f"{route.title} {route.action} {route.preparation}"
-        if route.category in accepted or re.search(r"https?://|₹|\b(?:INR|Rs\.)\s*\d", text + " " + route.benefit, re.I):
+        shown = f"{text} {route.limitation} {route.recipient_type} {route.benefit}"
+        if route.category in accepted or rejected(shown, material):
             continue
         selling = re.search(r"\b(sell|resell|resale|buyback)\b", f"{route.title} {route.action}", re.I)
         miscategorised = (selling and route.category != "sell") or (
             route.category == "sell" and not re.search(r"\b(sell|resell|resale|buyer|offer|buyback|list)\b", text, re.I))
-        if (miscategorised or UNSAFE_ACTION.search(text) or
+        if (miscategorised or
                 (route.category in {"reuse", "donate", "recycle"} and candidates and route.category not in candidates) or
                 (candidates and len(candidates) >= 4 and route.category not in candidates)):
             continue
@@ -376,7 +386,7 @@ def investigate_recovery(
             ]
 
             pathways = complete_pathways(
-                fallback, valid, candidates
+                fallback, valid, candidates, material=material
             )
 
             if not safe_for_direct_use or needs_cleanliness_check:
@@ -392,11 +402,7 @@ def investigate_recovery(
 
             return {
                 "status": "analyzed" if enhanced else "conditional",
-                "investigation": {
-                    "material": plan.material,
-                    "condition_assessment": plan.condition_assessment,
-                    "hidden_opportunity": plan.hidden_opportunity
-                },
+                "investigation": screened_investigation(plan, material),
                 "pathways": (pathways or fallback)[:4],
                 "events": [{
                     "action": "batched_recovery_analysis",
@@ -408,8 +414,7 @@ def investigate_recovery(
             }
 
     if restricted or not allow_ai or ai_status()["attempts"] >= 3 or not inference_enabled():
-        investigation = {"hidden_opportunity": "Check remaining functional value before discarding or committing to a pathway.",
-                         "condition_assessment": "Confirm condition and composition using a label or facility assessment."}
+        investigation = dict(DEFAULT_INVESTIGATION)
         return {"status": "review_required" if restricted else "conditional", "pathways": fallback,
                 "events": [{"action": "evaluate_documented_eligibility", "completed": True}],
                 "provider": None, "ai_enhanced": False, "investigation": investigation, "exclusion_reason": exclusion}
@@ -468,14 +473,10 @@ def investigate_recovery(
              and (route.category != "reuse" or safe_for_direct_use)
              and (not needs_cleanliness_check or route.category in candidates)
              and (condition != "mixed" or route.category in candidates or route.category in research_pathways)]
-    pathways = complete_pathways(fallback, valid, candidates)
+    pathways = complete_pathways(fallback, valid, candidates, material=material)
     return {
         "status": "analyzed" if pathways else "review_required",
-        "investigation": {
-            "material": plan.material,
-            "condition_assessment": plan.condition_assessment,
-            "hidden_opportunity": plan.hidden_opportunity
-        },
+        "investigation": screened_investigation(plan, material),
         "pathways": pathways or fallback,
         "events": events,
         "provider": status.get("provider"),

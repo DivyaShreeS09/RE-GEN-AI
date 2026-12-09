@@ -10,6 +10,7 @@ import WhyThisMatters from './components/WhyThisMatters'
 import SustainabilityAchievements from './components/SustainabilityAchievements'
 import IndiaGlobalSection from './components/IndiaGlobalSection'
 import AnalysisModeSelector from './components/AnalysisModeSelector'
+import SignInEmailDialog from './components/SignInEmailDialog'
 const MissionSummary = lazy(() => import('./components/MissionSummary'))
 import { getWarRoom, generateActionPlan, analyzeUpload, readMission } from './api'
 import { CheckCircle } from 'lucide-react'
@@ -26,6 +27,7 @@ const ResourceLossHeatmap = lazy(() => import('./components/ResourceLossHeatmap'
 const UploadCenter = lazy(() => import('./components/UploadCenter'))
 const AgentWarRoom = lazy(() => import('./components/AgentWarRoom'))
 const WasteAnalyzer = lazy(() => import('./components/WasteAnalyzer'))
+const OperationsWorkspace = lazy(() => import('./components/ops/OperationsWorkspace'))
 
 /* ── Mission sequence ─────────────────────────────── */
 const MISSION_STEPS = [
@@ -210,8 +212,31 @@ export default function App() {
     window.scrollTo(0, 0)
   }
   const [showRecoveryWorkspace, setShowRecoveryWorkspace] = useState(false)
+  // Coming back from the identity provider for Facility Operations opens the workspace, which finishes the sign-in and reports its outcome.
+  const [showOperations, setShowOperations] = useState(() => /[?&](code|error)=/.test(window.location.search) &&
+    sessionStorage.getItem('regen-signin-destination') === 'operations')
+  const [atHome, setAtHome] = useState(false)        // public landing page while analysis results are kept
+  const [scrollTarget, setScrollTarget] = useState(null)
+  const [scrolled, setScrolled] = useState(false)
 
-
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 40)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+  useEffect(() => {
+    if (!scrollTarget) return
+    if (scrollTarget === 'top') window.scrollTo(0, 0)
+    else document.getElementById(scrollTarget)?.scrollIntoView({ behavior: 'smooth' })
+    setScrollTarget(null)
+  }, [scrollTarget])
+  /* Open the public landing page from anywhere, then scroll to one of its sections. */
+  const goHome = useCallback((target = 'top') => {
+    setShowOperations(false)
+    setShowRecoveryWorkspace(false)
+    setAtHome(true)
+    setScrollTarget(target)
+  }, [])
 
   /* ── Data state ─────────────────────────────────── */
   const [scanDone, setScanDone]               = useState(false)
@@ -258,6 +283,7 @@ export default function App() {
   /* ── Demo scan ──────────────────────────────────── */
   const runScan = useCallback(async () => {
     setShowModeSelector(false)
+    setAtHome(false)
     setLoading(true)
     setError(null)
     setShowMission(true)
@@ -381,6 +407,7 @@ export default function App() {
       fd.append('upload_mission_id', uploadId)
       if (uploadState.orgName) fd.append('org_name', uploadState.orgName)
       if (uploadState.orgType) fd.append('org_type', uploadState.orgType)
+      if (uploadState.timezone) fd.append('timezone', uploadState.timezone)
 
       if (uploadState.occupancy) fd.append('occupancy_count', uploadState.occupancy)
       if (uploadState.floorArea) fd.append('floor_area_m2', uploadState.floorArea)
@@ -476,6 +503,7 @@ export default function App() {
 
       setShowMissionSummary(false)
       setShowUploadCenter(false)
+      setAtHome(false)
       setScanDone(true)
       setToast(`Analysis complete — ${uploadState.orgName || 'Organization'} data processed.`)
       requestAnimationFrame(() => document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth' }))
@@ -518,8 +546,11 @@ export default function App() {
       const destination = sessionStorage.getItem('regen-signin-destination')
       sessionStorage.removeItem('regen-signin-destination')
       if (destination === 'recovery') setShowRecoveryWorkspace(true)
+      else if (destination === 'operations') setShowOperations(true)
       else setShowUploadCenter(true)
-    }).catch(err => setError(err.message))
+    }).catch(err => {
+      if (sessionStorage.getItem('regen-signin-destination') !== 'operations') setError(err.message)
+    })
   }, [])
 
   /* ── UploadCenter → MissionSummary ──────────────── */
@@ -535,7 +566,10 @@ export default function App() {
   }, [])
 
   /* ── Render ─────────────────────────────────────── */
-  const inUploadFlow = showUploadCenter || showMissionSummary || showRecoveryWorkspace
+  const inUploadFlow = showUploadCenter || showMissionSummary || showRecoveryWorkspace || showOperations
+  const showResults = scanDone && !atHome && !inUploadFlow
+  const showLanding = !inUploadFlow && !showResults
+  const solidNav = inUploadFlow || showResults || scrolled
 
   return (
     <div className="min-h-screen" style={{ background: '#030712' }}>
@@ -544,6 +578,8 @@ export default function App() {
       {showMission && (
         <MissionControlOverlay step={missionStep} progress={missionProgress} isComplete={missionComplete} label={missionLabel} />
       )}
+
+      <SignInEmailDialog />
 
       {/* Mode selector modal */}
       <AnalysisModeSelector
@@ -555,13 +591,18 @@ export default function App() {
 
       {/* Upload Center (full-page, replaces hero area) */}
       {showRecoveryWorkspace && (
-        <main className="max-w-6xl mx-auto px-5 pt-24 pb-12">
-          <button
-            className="text-sm text-cyan-300 mb-6"
-            onClick={() => setShowRecoveryWorkspace(false)}
-          >
-            Back to RE:GEN AI
-          </button>
+        <main className="recovery-workspace max-w-6xl mx-auto px-5 pt-24 pb-12">
+          <div className="flex flex-wrap items-center gap-3 mb-6">
+            <button type="button" className="ops-btn" onClick={() => { setShowRecoveryWorkspace(false); setShowOperations(true) }}>
+              Return to Facility Operations
+            </button>
+            <button
+              className="text-sm text-cyan-300"
+              onClick={() => setShowRecoveryWorkspace(false)}
+            >
+              Back to RE:GEN AI
+            </button>
+          </div>
           <h1 className="text-3xl font-bold text-gradient-green mb-2">
             Waste-to-Wealth
           </h1>
@@ -572,6 +613,17 @@ export default function App() {
           <SymbiosisBoard onSelectOpportunity={opportunity => openRecovery({ opportunity })} />
           <CollectiveRecoveryBoard onOpenMission={openedMission => openRecovery({ openedMission })} />
           <PartnerDirectory />
+        </main>
+      )}
+
+      {showOperations && (
+        <main className="max-w-7xl mx-auto px-4 sm:px-5 pt-24 pb-12">
+          <button className="text-sm text-cyan-300 mb-4" onClick={() => setShowOperations(false)}>Back to RE:GEN AI</button>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gradient-green mb-1">Facility Operations</h1>
+          <p className="text-sm text-slate-400 mb-5">Monitoring, alerts, maintenance and reports for the facilities you manage.</p>
+          <Suspense fallback={<p role="status" className="p-6">Loading facility operations…</p>}>
+            <OperationsWorkspace onOpenRecovery={selection => { setShowOperations(false); setShowRecoveryWorkspace(true); openRecovery(selection?.openedMission ? selection : {}) }} />
+          </Suspense>
         </main>
       )}
 
@@ -600,14 +652,14 @@ export default function App() {
       <nav
         className="fixed top-0 left-0 right-0 z-50 no-print"
         style={{
-          background: (scanDone || inUploadFlow) ? 'rgba(3,7,18,0.88)' : 'transparent',
-          backdropFilter: (scanDone || inUploadFlow) ? 'blur(20px)' : 'none',
-          WebkitBackdropFilter: (scanDone || inUploadFlow) ? 'blur(20px)' : 'none',
-          borderBottom: (scanDone || inUploadFlow) ? '1px solid rgba(255,255,255,0.05)' : 'none',
+          background: solidNav ? 'rgba(3,7,18,0.88)' : 'transparent',
+          backdropFilter: solidNav ? 'blur(20px)' : 'none',
+          WebkitBackdropFilter: solidNav ? 'blur(20px)' : 'none',
+          borderBottom: solidNav ? '1px solid rgba(255,255,255,0.05)' : 'none',
           transition: 'background 0.5s ease, backdrop-filter 0.5s ease',
         }}
       >
-        <div style={{
+        <div className="site-nav-bar" style={{
           maxWidth: 1440, margin: '0 auto',
           display: 'grid', gridTemplateColumns: '1fr auto 1fr',
           alignItems: 'center',
@@ -616,7 +668,8 @@ export default function App() {
         }}>
 
           {/* Logo */}
-          <a href="#" style={{ display: 'flex', alignItems: 'center', gap: 9, textDecoration: 'none' }}>
+          <a href="#" aria-label="RE:GEN AI home" onClick={e => { e.preventDefault(); if (!showUploadCenter && !showMissionSummary) goHome() }}
+            style={{ display: 'flex', alignItems: 'center', gap: 9, textDecoration: 'none', whiteSpace: 'nowrap' }}>
             <img
               src="/logo.jpeg" alt="RE:GEN AI"
               style={{ width: 26, height: 26, borderRadius: 5, objectFit: 'cover', boxShadow: '0 0 8px rgba(0,255,136,0.30)' }}
@@ -627,9 +680,15 @@ export default function App() {
           {/* Centre nav */}
           <div
             className="hidden md:flex items-center justify-center"
-            style={{ gap: scanDone ? 5 : 22, overflow: 'hidden', minWidth: 0 }}
+            style={{ gap: showResults ? 5 : 22, overflow: 'hidden', minWidth: 0 }}
           >
-            {!scanDone && !inUploadFlow && [
+            {(showOperations || showRecoveryWorkspace) && (
+              <button type="button" className="nav-module nav-page-link" style={{ whiteSpace: 'nowrap' }} onClick={() => goHome('why')}>Explore the Vision</button>
+            )}
+            {showLanding && scanDone && (
+              <button type="button" className="nav-module nav-page-link" style={{ whiteSpace: 'nowrap' }} onClick={() => { setAtHome(false); setScrollTarget('top') }}>Back to results</button>
+            )}
+            {showLanding && [
               { label: 'Mission',      href: '#' },
               { label: 'Digital Twin', href: '#twin' },
               { label: 'War Room',     href: '#warroom' },
@@ -652,13 +711,26 @@ export default function App() {
                 {l.label}
               </a>
             ))}
-            {scanDone && NAV_MODULES.map(l => (
-              <a key={l.href} href={l.href} className="nav-module" style={{ whiteSpace: 'nowrap' }}>{l.label}</a>
+            {showResults && NAV_MODULES.map(l => (
+              <a key={l.href} href={l.href} className="nav-module" style={{ whiteSpace: 'nowrap' }}
+                onClick={l.href === '#india' ? e => { e.preventDefault(); goHome('india') } : undefined}>{l.label}</a>
             ))}
           </div>
 
           {/* Right controls */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'flex-end' }}>
+          <div className="site-nav-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'flex-end' }}>
+            <button
+              onClick={() => setShowOperations(true)}
+              disabled={loading || inUploadFlow}
+              aria-label="Open Facility Operations"
+              style={{
+                padding: '8px 16px', borderRadius: 50, fontSize: 13, fontWeight: 600, fontFamily: 'inherit',
+                color: '#021018', background: 'linear-gradient(135deg,#00e5ff,#00ff88)', border: 'none',
+                cursor: (loading || inUploadFlow) ? 'not-allowed' : 'pointer', opacity: (loading || inUploadFlow) ? 0.4 : 1, whiteSpace: 'nowrap',
+              }}
+            >
+              Facility Operations
+            </button>
             <button
               onClick={handleNavLaunch}
               disabled={loading || inUploadFlow}
@@ -705,7 +777,7 @@ export default function App() {
         <HeroSection
           onScan={handleStartAnalysis}
           loading={loading}
-          scanDone={scanDone}
+          scanDone={showResults}
           uploadResult={uploadResult}
           dashData={dashData}
           processingTimeSec={processingTimeSec}
@@ -725,16 +797,34 @@ export default function App() {
         </div>
       )}
 
-      {scanDone && !showRecoveryWorkspace && (
+      {/* Public vision sections, shown on the landing page below the hero. */}
+      {showLanding && (
+        <div className="fade-in">
+          <div className="section-divider" />
+          <WhyThisMatters />
+
+          <div className="section-divider" />
+          <IndiaGlobalSection />
+        </div>
+      )}
+
+      {showResults && (
         <AnalysisErrorBoundary analysis key={uploadResult?.analysis_id ?? 'demo'}>
           <Suspense fallback={<p role="status" className="p-6">Loading analysis results…</p>}>
         <div className="fade-in">
+          {!uploadResult && (
+            <div role="note" className="mx-auto max-w-6xl mt-24 px-5">
+              <div className="glass-card-yellow p-3 text-sm text-amber-200">
+                <strong>DEMONSTRATION · SIMULATED CAMPUS DATA.</strong> These dashboards use the built-in demonstration campus. For your own facility use Facility Operations (live devices) or upload your files.
+              </div>
+            </div>
+          )}
           <div className="section-divider" />
           <CommandCenterDashboard data={dashData} planData={actionPlanData} uploadResult={uploadResult} />
 
           <div className="section-divider" />
-          {uploadResult ? <><DigitalTwinCampus key={uploadResult.analysis_id} uploadResult={uploadResult} onBuildingSelect={setSelectedBuilding} /><MeterZones key={uploadResult.analysis_id} /></>
-            : <DigitalTwinCampus onBuildingSelect={setSelectedBuilding} />}
+          {uploadResult ? <><DigitalTwinCampus key={`twin-${uploadResult.analysis_id}`} uploadResult={uploadResult} onBuildingSelect={setSelectedBuilding} /><MeterZones key={`meters-${uploadResult.analysis_id}`} /></>
+            : <DigitalTwinCampus waterData={waterData} energyData={energyData} onBuildingSelect={setSelectedBuilding} />}
 
           <div className="section-divider" />
           <WasteAnalyzer onResult={setWasteResult} uploadResult={uploadResult} />
@@ -788,12 +878,6 @@ export default function App() {
 
           <div className="section-divider" />
           <ActionPlan inventory={wasteResult} uploadedRecovery={uploadResult?.decision?.recovery_priorities} data={actionPlanData} selectedBuilding={selectedBuilding} analysisId={uploadResult?.analysis_id} />
-
-          <div className="section-divider" />
-          <WhyThisMatters />
-
-          <div className="section-divider" />
-          <IndiaGlobalSection />
         </div>
           </Suspense>
         </AnalysisErrorBoundary>
@@ -818,8 +902,12 @@ export default function App() {
             Sustainability Intelligence OS · Multi-Agent Resource Analysis Platform
           </p>
           <div className="h-px mb-6" style={{ background: 'rgba(255,255,255,0.04)' }} />
-          <p className="text-xs leading-relaxed max-w-md mx-auto" style={{ color: '#64748b' }}>
-            {uploadResult
+          <p className="text-xs leading-relaxed max-w-md mx-auto" style={{ color: '#94a3b8' }}>
+            {showOperations
+              ? 'Each facility and device shows its own data origin. '
+              : showRecoveryWorkspace
+              ? 'Recovery missions use the records your facility enters. '
+              : uploadResult
               ? `Analysis derived from uploaded organizational data.`
               : 'Data is simulated for demonstration purposes. '}
             RE:GEN AI is a decision-support prototype — not professional regulatory, financial, or engineering advice.

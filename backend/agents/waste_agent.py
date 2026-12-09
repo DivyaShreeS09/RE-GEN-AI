@@ -1,9 +1,10 @@
-# Gemini is used ONLY to generate the following narrative field: ai_recommendation.
+# A language model is used ONLY to generate the following narrative field: ai_recommendation.
 # All other fields (hidden_value_score, estimated_recovery, hazard_warning, reasoning_trace)
-# are computed by deterministic Python above the Gemini call.
+# are computed by deterministic Python above the model call.
 from core.simulation import load_waste_kb
 from core.guardrails import apply_hazard_guardrail, validate_quantity, get_disclaimer
 from core.ai_client import call_ai
+from core.claims import rejected
 
 _kb = None
 
@@ -445,13 +446,16 @@ Quantity: {quantity_kg} kg
 Hidden value score: {hidden_value_score}/100
 
 Rules:
-- Say "estimated" for all financial figures
+- Write no numbers, prices or quantities; they are shown separately
 - Do not claim profit, verified buyers, confirmed demand or guaranteed feasibility
 - Describe products only as potential applications
 - Recommend staff review of verified demand, acceptance and costs
 - Do not use: revolutionary, powerful AI, next-generation"""
 
         ai_recommendation, ai_used = call_ai(prompt, fallback_rec)
+        # Figures are shown from the knowledge base; model prose that states any, or an unproven claim, is replaced.
+        if ai_used and rejected(ai_recommendation, key):
+            ai_recommendation, ai_used = fallback_rec, False
 
     meta = _kb_meta()
     return {

@@ -42,6 +42,9 @@ class InvestigationLease:
     mission_id: str
     job_id: str
     token: str
+    initiator: str = ""                 # the member who queued the job: access is re-checked for them, not for the worker
+    site_id: str | None = None          # the site the investigation is about, when it has one
+    queued_at: str = ""
 
     @property
     def subject(self):
@@ -56,6 +59,9 @@ class InvestigationLease:
         ).values(updated_at=timestamp()))
         if changed.rowcount != 1:
             raise LostLease()
+        # Re-asked at every checkpoint: the identity token captured when the job was queued is not the authority.
+        from core.access import ensure_active
+        ensure_active(db, self.tenant, self.initiator, self.site_id, datetime.fromisoformat(self.queued_at) if self.queued_at else None)
 
 
 class LostLease(Exception):
@@ -109,7 +115,7 @@ def claim_job(tenant, identifier):
             .values(status="running", attempts=ExecutionJob.attempts + 1, claim_token=token,
                     updated_at=current, error=None,
                     lease_until=(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat())
-            .returning(ExecutionJob.mission_id, ExecutionJob.attempts)).first()
+            .returning(ExecutionJob.mission_id, ExecutionJob.attempts, ExecutionJob.subject, ExecutionJob.created_at)).first()
         if claimed is None:
             db.execute(update(ExecutionJob).where(*eligible, ExecutionJob.attempts >= 3)
                        .values(status="failed", lease_until=None, claim_token=None, updated_at=current,
@@ -117,11 +123,12 @@ def claim_job(tenant, identifier):
         db.commit()
         if claimed:
             return {"id": identifier, "mission_id": claimed.mission_id,
-                    "claim_token": token, "attempts": claimed.attempts}
+                    "claim_token": token, "attempts": claimed.attempts,
+                    "initiator": claimed.subject, "queued_at": claimed.created_at}
 
 
 def finish_job(tenant, identifier, token, status, error=None):
-    if status not in ("completed", "retry", "failed", "paused"):
+    if status not in ("completed", "retry", "failed", "paused", "cancelled"):
         raise ValueError("Invalid execution status")
 
     with Session(engine) as db:

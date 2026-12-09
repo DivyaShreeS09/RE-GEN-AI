@@ -1,81 +1,20 @@
 import { getWarRoom } from '../api'
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { RefreshCw } from 'lucide-react'
 
-/* ── Agent definitions ─────────────────────────────── */
+/* ── Agent definitions: identity and placement only. All findings come from the analysis response. ── */
 const AGENT_META = [
-  { id: 'water',    label: 'Water',    sub: 'Leakage Detection',  color: '#00b4ff', icon: '💧', angle: -90,
-    observation: 'Night-flow anomaly detected at 03:14 — 380 L in 2 hrs. Hostel Block A plumbing shows sustained pressure differential.',
-    reasoning: 'Flow rate exceeds normal baseline by 3.2×. Pattern matches known micro-crack burst signature in ground-floor supply lines.',
-    impact: 'Est. 1,420 L/week hidden loss. Potential structural water damage if unaddressed.',
-    recommendation: 'Inspect ground-floor pipe fittings. Deploy auto-shutoff valve at main entry by Jan 22.',
-    confidence: 0.92, priority: 1, urgency: 'HIGH',
-    metric: '1,420 L/wk', metricLabel: 'Hidden Water Loss',
-  },
-  { id: 'energy',   label: 'Energy',   sub: 'Grid Optimizer',     color: '#eab308', icon: '⚡', angle: -38,
-    observation: 'HVAC continues running 6.5 hrs post-occupancy in Seminar Hall (Jan 16). 68 kWh overnight with zero occupants.',
-    reasoning: 'Occupancy sensor gap in main auditorium. HVAC schedule not linked to event calendar. Workstation power plans set to "never sleep".',
-    impact: 'Est. 68 kWh/night × 22 working days = 1,496 kWh/mo in wasted cooling energy.',
-    recommendation: 'Install occupancy-linked HVAC automation. Enforce default-off workstation policy campus-wide.',
-    confidence: 0.88, priority: 1, urgency: 'HIGH',
-    metric: '68 kWh', metricLabel: 'Nightly Waste',
-  },
-  { id: 'waste',    label: 'Waste',    sub: 'Wealth Agent',       color: '#00ff88', icon: '♻',  angle:  14,
-    observation: 'Canteen generates 28 kg organic waste/day. Currently routed to mixed disposal. High-value compostable fraction identified.',
-    reasoning: 'Organic fraction at 71% of total waste stream. Biogas pathway yields ~1.8× vs raw sale. Zero capital required for initial compost setup.',
-    impact: 'Est. resource recovery potential from compost + biogas pathway. Mixed disposal forfeits recovery opportunity.',
-    recommendation: 'Route organic waste to biogas digester. Transition to biodegradable packaging. Segregation bins at canteen entry.',
-    confidence: 0.81, priority: 2, urgency: 'MEDIUM',
-    metric: '28 kg/day', metricLabel: 'Organic Load',
-  },
-  { id: 'impact',   label: 'Impact',   sub: 'Analyzer',           color: '#f472b6', icon: '✦',  angle:  66,
-    observation: 'Cross-domain analysis: simultaneous water + energy interventions create compounding sustainability gains vs addressing each independently.',
-    reasoning: 'Energy-water nexus: fixing HVAC reduces condensate drain load (water). Fixing leaks reduces pump energy. Combined CO₂ reduction ~35% better than sequential fixes.',
-    impact: 'Campus carbon footprint reduction est. 4.8 tCO₂e/year with full intervention stack. SDG 6, 7, 13 alignment confirmed.',
-    recommendation: 'Prioritize Energy fix first (fastest payback), then Water (structural risk), then Waste (ongoing recovery).',
-    confidence: 0.79, priority: 2, urgency: 'MEDIUM',
-    metric: '~35%', metricLabel: 'CO₂ Synergy Gain',
-  },
-  { id: 'score',    label: 'Score',    sub: 'Campus Health',      color: '#a78bfa', icon: '◈',  angle: 118,
-    observation: 'Composite campus health index computed across 6 dimensions: water, energy, waste, carbon, compliance, infrastructure. Score: 61/100.',
-    reasoning: 'Energy dimension scores lowest (38/100) due to overnight consumption anomalies. Water at 52/100. Waste at 48/100. Carbon at 55/100.',
-    impact: 'Current grade: C. Target: B+ (75/100) achievable within 60 days with Priority 1 and 2 interventions.',
-    recommendation: 'Address Priority 1 items (Energy + Water) to lift score to ~74. Then target waste pathway for B+ territory.',
-    confidence: 0.85, priority: 3, urgency: 'LOW',
-    metric: '61/100', metricLabel: 'Campus Health Index',
-  },
-  { id: 'report',   label: 'Report',   sub: 'Narrative Engine',   color: '#22d3ee', icon: '◻',  angle: 170,
-    observation: 'All agent findings consolidated. Executive narrative layer generated via AI reasoning. Report is multi-domain and action-ready.',
-    reasoning: 'Findings from 7 agents cross-validated. Conflicting signals reconciled. Priority stack confirmed by Decision Agent. AI narrative layer applied.',
-    impact: 'Decision-support report ready for campus administration and sustainability office. Action plan covers 13 prioritized interventions.',
-    recommendation: 'Distribute report to Facilities, Electrical, and Sustainability teams. Schedule monthly re-run to track intervention progress.',
-    confidence: 0.95, priority: 3, urgency: 'LOW',
-    metric: '13 items', metricLabel: 'Action Plan',
-  },
-  { id: 'decision', label: 'Decision', sub: 'Priority Engine',    color: '#e2e8f0', icon: '◆',  angle: 222,
-    observation: 'Priority engine ranked all interventions by urgency × estimated impact × implementation cost. Final stack dispatched to Report Agent.',
-    reasoning: 'Energy intervention: high urgency, low cost, fast payback → Priority 1. Water: structural risk escalation → Priority 1 co-ranked. Waste: medium urgency, medium payback → Priority 2.',
-    impact: 'Optimized intervention order minimizes time-to-impact while respecting available budget and team capacity constraints.',
-    recommendation: 'Begin with Seminar Hall HVAC automation (Week 1). Hostel plumbing inspection (Week 2). Canteen compost setup (Month 2).',
-    confidence: 0.90, priority: 1, urgency: 'HIGH',
-    metric: 'Priority 1', metricLabel: 'Decision Rank',
-  },
+  { id: 'water',    label: 'Water',    sub: 'Leakage Detection',  color: '#00b4ff', icon: '💧', angle: -90 },
+  { id: 'energy',   label: 'Energy',   sub: 'Grid Optimizer',     color: '#eab308', icon: '⚡', angle: -38 },
+  { id: 'waste',    label: 'Waste',    sub: 'Wealth Agent',       color: '#00ff88', icon: '♻',  angle:  14 },
+  { id: 'impact',   label: 'Impact',   sub: 'Analyzer',           color: '#f472b6', icon: '✦',  angle:  66 },
+  { id: 'score',    label: 'Score',    sub: 'Campus Health',      color: '#a78bfa', icon: '◈',  angle: 118 },
+  { id: 'report',   label: 'Report',   sub: 'Narrative Engine',   color: '#22d3ee', icon: '◻',  angle: 170 },
+  { id: 'decision', label: 'Decision', sub: 'Priority Engine',    color: '#e2e8f0', icon: '◆',  angle: 222 },
 ]
 
-const REASONING_STREAM = [
-  { agent: 'water',    color: '#00b4ff', msg: 'Night-flow anomaly at 03:14 — 380 L in 2 hrs. Burst pattern confirmed.' },
-  { agent: 'energy',   color: '#eab308', msg: 'AC runtime +6.5 hrs post-occupancy. Seminar Hall Jan 16 correlation: 68 kWh.' },
-  { agent: 'waste',    color: '#00ff88', msg: 'Organic load 28 kg/day at Canteen. Compost pathway yields 1.8× vs raw sale.' },
-  { agent: 'impact',   color: '#f472b6', msg: 'Cross-domain synergy: water + energy co-fix amplifies CO₂ reduction ~35%.' },
-  { agent: 'score',    color: '#a78bfa', msg: 'Composite health grade computed from 6-dimension weighted formula. Score: 61/100.' },
-  { agent: 'decision', color: '#e2e8f0', msg: 'Energy intervention promoted to Priority 1 — highest urgency × financial impact.' },
-  { agent: 'report',   color: '#22d3ee', msg: 'Executive summary enriched. AI narrative layer finalised.' },
-  { agent: 'water',    color: '#00b4ff', msg: 'Leakage confidence escalated to 92% — matches known pipe pressure failure pattern.' },
-  { agent: 'impact',   color: '#f472b6', msg: 'Water loss estimated: ₹12,400–₹18,600 annually if unaddressed.' },
-  { agent: 'decision', color: '#e2e8f0', msg: 'Final priority stack: [1] Energy [2] Water [3] Waste. Dispatching to Report Agent.' },
-  { agent: 'report',   color: '#22d3ee', msg: 'Mission complete. All agent findings consolidated into decision-support report.' },
-]
+const entryFor = (agents, meta) => agents?.find?.(a => a.agent?.toLowerCase().includes(meta.label.toLowerCase()))
 
 /* ── Coordinate system ─────────────────────────────── */
 const AW = 680, AH = 680          // logical artboard size
@@ -250,8 +189,7 @@ function ConnectionsSVG({ focused }) {
               fill="none"
               strokeDasharray="8 26"
               style={{
-                animation: `warDashOut ${isFocused ? '1.2s' : '1.8s'} linear infinite`,
-                animationDelay: `${-idx * 257}ms`,
+                animation: `warDashOut ${isFocused ? '1.2s' : '1.8s'} linear ${-idx * 257}ms infinite`,
                 filter: isFocused ? `drop-shadow(0 0 6px ${meta.color})` : `drop-shadow(0 0 2px ${meta.color}88)`,
               }}
             />
@@ -314,7 +252,6 @@ function AgentNode({ meta, isActive, isHovered, isAnyFocused, onClick, onMouseEn
   const isDimmed  = isAnyFocused && !isActive && !isHovered
   const isLit     = isActive || isHovered
   const coord     = agentCoord(meta)
-  const conf      = agentData?.confidence != null ? Math.round(agentData.confidence * 100) : null
   const floatDur  = 2.6 + Math.abs(meta.angle % 7) * 0.28
   const baseSize  = 75
   const litSize   = isActive ? 100 : 88
@@ -426,7 +363,7 @@ function AgentNode({ meta, isActive, isHovered, isAnyFocused, onClick, onMouseEn
               exit={{ opacity: 0, height: 0 }}
               style={{ fontSize: 10, color: meta.color + 'cc', letterSpacing: '0.06em', overflow: 'hidden', textShadow: `0 0 10px ${meta.color}` }}
             >
-              {isAnalyzed ? '✓ Analyzed' : (conf != null ? `${conf}% conf` : '—')}
+              {isAnalyzed ? '✓ Analyzed' : (agentData?.key_metric || agentData?.status || 'No result')}
             </motion.div>
           )}
         </AnimatePresence>
@@ -470,104 +407,31 @@ function AgentNode({ meta, isActive, isHovered, isAnyFocused, onClick, onMouseEn
   )
 }
 
-/* ── Live reasoning feed ────────────────────────────── */
-function buildUploadStream(agents) {
-  if (!agents?.length) return REASONING_STREAM
-  const idMap = {
-    'water':    { id: 'water',    color: '#00b4ff' },
-    'energy':   { id: 'energy',   color: '#eab308' },
-    'waste':    { id: 'waste',    color: '#00ff88' },
-    'impact':   { id: 'impact',   color: '#f472b6' },
-    'decision': { id: 'decision', color: '#e2e8f0' },
-    'score':    { id: 'score',    color: '#a78bfa' },
-    'report':   { id: 'report',   color: '#22d3ee' },
-  }
-  function agentMeta(agentName) {
-    const n = (agentName || '').toLowerCase()
-    if (n.includes('water'))    return idMap.water
-    if (n.includes('energy'))   return idMap.energy
-    if (n.includes('waste'))    return idMap.waste
-    if (n.includes('impact') || n.includes('pollution')) return idMap.impact
-    if (n.includes('decision')) return idMap.decision
-    if (n.includes('score') || n.includes('regen'))      return idMap.score
-    if (n.includes('report'))   return idMap.report
-    return { id: 'report', color: '#22d3ee' }
-  }
-  const lines = []
-  agents.forEach(a => {
-    const m = agentMeta(a.agent)
-    if (a.status === 'skipped') {
-      lines.push({ agent: m.id, color: m.color, msg: `${a.agent}: ⊘ Skipped — ${a.skip_reason || 'No data provided.'}` })
-    } else {
-      if (a.finding) lines.push({ agent: m.id, color: m.color, msg: `${a.agent}: ${a.finding}` })
-      if (a.reasoning && a.reasoning !== a.finding) lines.push({ agent: m.id, color: m.color, msg: a.reasoning })
-      if (a.recommendation) lines.push({ agent: m.id, color: m.color, msg: `Recommendation: ${a.recommendation}` })
-    }
+/* ── Findings feed ──────────────────────────────────── */
+function FindingsFeed({ agents }) {
+  const lines = AGENT_META.flatMap(meta => {
+    const entry = entryFor(agents, meta)
+    return entry?.finding ? [{ ...meta, msg: entry.finding }] : []
   })
-  /* In upload mode never fall back to hardcoded demo stream */
-  return lines.length ? lines : []
-}
-
-function LiveReasoningFeed({ filterAgent, isUploadMode, agents }) {
-  const stream = useMemo(
-    () => isUploadMode ? buildUploadStream(agents) : REASONING_STREAM,
-    [isUploadMode, agents]
-  )
-  const [lines, setLines] = useState(stream.length ? [stream[0]] : [])
-  const ref = useRef(null)
-  const idx = useRef(1)
-
-  useEffect(() => {
-    setLines(stream.length ? [stream[0]] : [])
-    idx.current = 1
-  }, [isUploadMode, stream])
-
-  useEffect(() => {
-    if (!stream.length) return
-    const t = setInterval(() => {
-      setLines(prev => [...prev.slice(-10), stream[idx.current % stream.length]])
-      idx.current++
-    }, 2600)
-    return () => clearInterval(t)
-  }, [stream])
-
-  useEffect(() => {
-    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight
-  }, [lines])
-
-  const visible = filterAgent ? lines.filter(l => l.agent === filterAgent) : lines
-
   return (
-    <div ref={ref} style={{ flex: 1, overflowY: 'auto', scrollbarWidth: 'none' }}>
-      <AnimatePresence initial={false}>
-        {visible.map((line, i) => {
-          const m = AGENT_META.find(a => a.id === line.agent)
-          return (
-            <motion.div
-              key={i}
-              initial={{ opacity: 0, x: -10 }}
-              animate={{ opacity: 1, x: 0 }}
-              style={{ display: 'flex', gap: 9, marginBottom: 10, alignItems: 'flex-start' }}
-            >
-              <div style={{
-                width: 5, height: 5, borderRadius: '50%',
-                background: line.color, flexShrink: 0, marginTop: 5,
-                boxShadow: `0 0 6px ${line.color}`,
-              }} />
-              <div>
-                <span style={{ fontSize: 11.5, fontWeight: 700, color: line.color }}>{m?.label ?? line.agent}</span>
-                <span style={{ fontSize: 11, color: 'rgba(226,232,240,0.62)', marginLeft: 7, lineHeight: 1.75 }}>{line.msg}</span>
-              </div>
-            </motion.div>
-          )
-        })}
-      </AnimatePresence>
-      {visible.length === 0 && (
-        <p style={{ fontSize: 11, color: 'rgba(255,255,255,0.2)', textAlign: 'center', paddingTop: 16 }}>
-          {stream.length === 0
-            ? 'No agent reasoning data returned for this analysis.'
-            : 'No activity for this agent yet.'}
-        </p>
+    <div style={{ flex: 1, overflowY: 'auto', scrollbarWidth: 'none' }}>
+      {lines.map((line, i) => (
+        <motion.div
+          key={line.id}
+          initial={{ opacity: 0, x: -10 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ delay: i * 0.15 }}
+          style={{ display: 'flex', gap: 9, marginBottom: 10, alignItems: 'flex-start' }}
+        >
+          <div style={{ width: 5, height: 5, borderRadius: '50%', background: line.color, flexShrink: 0, marginTop: 5, boxShadow: `0 0 6px ${line.color}` }} />
+          <div>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: line.color }}>{line.label}</span>
+            <span style={{ fontSize: 11, color: 'rgba(226,232,240,0.62)', marginLeft: 7, lineHeight: 1.75 }}>{line.msg}</span>
+          </div>
+        </motion.div>
+      ))}
+      {lines.length === 0 && (
+        <p style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', textAlign: 'center', paddingTop: 16 }}>No agent findings were returned.</p>
       )}
     </div>
   )
@@ -615,49 +479,34 @@ function PipelinePanel() {
 }
 
 /* ── Agent detail panel (right panel content) ──────── */
-function AgentDetailPanel({ agentId, agents, wasteResult, isUploadMode }) {
+const SEVERITY_COLOR = { critical: '#ef4444', high: '#ef4444', medium: '#eab308', low: '#22c55e', info: '#94a3b8' }
+
+/** The waste agent reflects the user's own material analysis once there is one. */
+function wasteEntry(result) {
+  if (!result) return null
+  if (result.items) {
+    return {
+      finding: `${result.items.length} of ${result.total_items} materials reviewed. ${result.verified_option_count} eligible service matches.`,
+      recommendation: result.items.find(item => item.intelligence?.pathways?.length)?.intelligence.pathways[0].action,
+      key_metric: `${result.pathway_count} recovery alternatives`,
+    }
+  }
+  return {
+    finding: result.finding || (result.waste_type && `Reviewed ${result.waste_type}${result.quantity_kg != null ? `, ${result.quantity_kg} kg` : ''}.`),
+    recommendation: result.recommended_pathway,
+    key_metric: result.hidden_value_score != null ? `Score: ${result.hidden_value_score}/100` : null,
+    severity: result.hazard_warning ? 'high' : null,
+    hazard: result.hazard_warning ? result.hazard_message || 'Hazardous material: use qualified handling.' : null,
+    waste_type: result.waste_type,
+  }
+}
+
+function AgentDetailPanel({ agentId, agents, wasteResult }) {
   const meta = AGENT_META.find(m => m.id === agentId)
   if (!meta) return null
 
-  const backendData = agents?.find?.(a =>
-    a.agent?.toLowerCase().includes(meta.label.toLowerCase()) ||
-    (agentId === 'decision' && a.agent?.toLowerCase().includes('decision'))
-  )
-
-  /* In upload mode use only live backend data — never fall back to hardcoded demo text */
-  const liveObservation    = backendData?.finding        || null
-  const liveReasoning      = backendData?.reasoning      || null
-  const liveImpact         = backendData?.impact         || null
-  const liveRecommendation = backendData?.recommendation || null
-  const liveMetric         = backendData?.metric         || null
-  const isSkipped          = backendData?.status === 'skipped'
-  const anomalyGated       = isUploadMode && backendData?.anomaly_detection_available === false
-
-  /* Waste agent: merge live wasteResult — in upload mode never fall back to demo text */
-  const inventory = wasteResult?.items
-  const wasteOverride = agentId === 'waste' && inventory ? {
-    observation: `${inventory.length} of ${wasteResult.total_items} materials reviewed. ${wasteResult.verified_option_count} eligible service matches.`,
-    recommendation: inventory.find(item => item.intelligence?.pathways?.length)?.intelligence.pathways[0].action,
-    metric: `${wasteResult.pathway_count} recovery alternatives`,
-  } : agentId === 'waste' && wasteResult ? {
-    observation:     wasteResult.finding             || (isUploadMode ? null : meta.observation),
-    recommendation:  wasteResult.recommended_pathway || (isUploadMode ? null : meta.recommendation),
-    metric: wasteResult.hidden_value_score != null
-      ? `Score: ${wasteResult.hidden_value_score}/100`
-      : (isUploadMode ? null : meta.metric),
-    severity:      wasteResult.hazard_warning ? 'HIGH' : meta.urgency,
-    confidence:    wasteResult.confidence ?? meta.confidence,
-    hazard_warning: wasteResult.hazard_warning,
-    waste_type:    wasteResult.waste_type,
-  } : null
-
-  const conf    = wasteOverride?.confidence ?? backendData?.confidence ?? meta.confidence
-  const confPct = Math.round((typeof conf === 'number' && conf <= 1 ? conf * 100 : conf))
-  const urgencyPct = meta.urgency === 'HIGH' ? 82 : meta.urgency === 'MEDIUM' ? 56 : 28
-  const urgencyColor = urgencyPct > 70 ? '#ef4444' : urgencyPct > 45 ? '#eab308' : '#22c55e'
-
-  const now = new Date()
-  const timestamp = `${now.toLocaleDateString('en-IN', { day:'2-digit', month:'short' })} · ${now.toLocaleTimeString('en-IN', { hour:'2-digit', minute:'2-digit' })}`
+  const entry = (agentId === 'waste' && wasteEntry(wasteResult)) || entryFor(agents, meta) || {}
+  const confidence = typeof entry.confidence === 'number' ? Math.round(entry.confidence <= 1 ? entry.confidence * 100 : entry.confidence) : null
 
   return (
     <motion.div
@@ -692,24 +541,23 @@ function AgentDetailPanel({ agentId, agents, wasteResult, isUploadMode }) {
             {meta.label} Agent
           </div>
           <div style={{ fontSize: 11.5, color: meta.color, opacity: 0.92 }}>
-            {wasteOverride?.waste_type ? `Analyzing: ${wasteOverride.waste_type}` : meta.sub}
+            {entry.waste_type ? `Analyzing: ${entry.waste_type}` : meta.sub}
           </div>
         </div>
-        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+        {entry.severity && (
           <div style={{
-            padding: '3px 9px', borderRadius: 20, marginBottom: 4,
-            background: meta.color + '18', border: `1px solid ${meta.color}40`,
+            padding: '3px 9px', borderRadius: 20, flexShrink: 0,
+            border: `1px solid ${SEVERITY_COLOR[entry.severity] || meta.color}66`,
             fontSize: 8.5, fontWeight: 800, textTransform: 'uppercase',
-            letterSpacing: '0.10em', color: meta.color,
+            letterSpacing: '0.10em', color: SEVERITY_COLOR[entry.severity] || meta.color,
           }}>
-            {meta.urgency}
+            {entry.severity}
           </div>
-          <div style={{ fontSize: 8.5, color: 'rgba(255,255,255,0.25)' }}>P{meta.priority}</div>
-        </div>
+        )}
       </div>
 
       {/* Hazard warning */}
-      {wasteOverride?.hazard_warning && (
+      {entry.hazard && (
         <motion.div
           initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}
           style={{
@@ -720,71 +568,22 @@ function AgentDetailPanel({ agentId, agents, wasteResult, isUploadMode }) {
         >
           <span style={{ fontSize: 13, flexShrink: 0 }}>⚠</span>
           <span style={{ fontSize: 10.5, color: '#fca5a5', lineHeight: 1.65 }}>
-            <strong>Hazard Warning:</strong> {wasteOverride.hazard_warning}
+            <strong>Hazard Warning:</strong> {entry.hazard}
           </span>
         </motion.div>
       )}
 
       {/* Key metric */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }}
-        style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 14 }}
-      >
-        <span style={{ fontSize: 32, fontWeight: 900, color: meta.color, lineHeight: 1, letterSpacing: '-0.02em' }}>
-          {wasteOverride?.metric ?? liveMetric ?? (isUploadMode ? '—' : meta.metric)}
-        </span>
-        <span style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.35)', lineHeight: 1.4 }}>
-          {meta.metricLabel}
-        </span>
-      </motion.div>
-
-      {/* Skipped badge for upload mode */}
-      {isSkipped && (
-        <div style={{
-          marginBottom: 12, padding: '7px 12px', borderRadius: 8,
-          background: 'rgba(71,85,105,0.12)', border: '1px solid rgba(71,85,105,0.25)',
-          fontSize: 11, color: '#94a3b8',
-        }}>
-          ⊘ {backendData?.skip_reason || 'No data provided for this agent — analysis skipped.'}
-        </div>
+      {entry.key_metric && (
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }} style={{ marginBottom: 14 }}>
+          <span style={{ fontSize: 28, fontWeight: 900, color: meta.color, lineHeight: 1.1, letterSpacing: '-0.02em' }}>{entry.key_metric}</span>
+        </motion.div>
       )}
 
-      {/* Anomaly gating notice */}
-      {anomalyGated && (
-        <div style={{
-          marginBottom: 12, padding: '8px 12px', borderRadius: 8,
-          background: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.22)',
-          fontSize: 11, color: '#fbbf24', lineHeight: 1.6,
-        }}>
-          <strong>Advanced detection unavailable.</strong>{' '}
-          {backendData?.anomaly_detection_reason ||
-            'Provide hourly operational logs or smart-meter exports to enable leak detection and predictive analytics.'}
-        </div>
-      )}
-
-      {/* Reasoning blocks — in upload mode never show hardcoded demo text */}
       {[
-        {
-          label: 'Observation',
-          text:  wasteOverride?.observation ?? liveObservation ?? (isUploadMode ? null : meta.observation),
-          color: meta.color,
-        },
-        {
-          label: 'Reasoning',
-          text:  wasteOverride?.reasoning ?? liveReasoning ?? (isUploadMode ? null : meta.reasoning),
-          color: 'rgba(226,232,240,0.6)',
-        },
-        {
-          label: 'Impact',
-          text:  wasteOverride?.impact ?? liveImpact ?? (isUploadMode ? null : meta.impact),
-          color: '#a78bfa',
-        },
-        {
-          label: 'Recommendation',
-          text:  wasteOverride?.recommendation ?? liveRecommendation ?? (isUploadMode ? null : meta.recommendation),
-          color: '#4ade80',
-        },
-      ].filter(({ text }) => text != null).map(({ label, text, color }, i) => (
+        { label: 'Finding', text: entry.finding, color: meta.color },
+        { label: 'Recommendation', text: entry.recommendation, color: '#4ade80' },
+      ].filter(({ text }) => text).map(({ label, text, color }, i) => (
         <motion.div
           key={label}
           initial={{ opacity: 0, x: -8 }}
@@ -800,41 +599,19 @@ function AgentDetailPanel({ agentId, agents, wasteResult, isUploadMode }) {
           </p>
         </motion.div>
       ))}
+      {!entry.finding && <p style={{ fontSize: 12, color: '#94a3b8' }}>This agent returned no result for the current data.</p>}
 
-      {/* Confidence + Urgency bars */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4, marginBottom: 14 }}>
-        {[
-          { label: 'Confidence', value: confPct, color: meta.color },
-          { label: 'Urgency',    value: urgencyPct, color: urgencyColor },
-        ].map(({ label, value, color }) => (
-          <div key={label}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-              <span style={{ fontSize: 8.5, color: 'rgba(255,255,255,0.32)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>{label}</span>
-              <span style={{ fontSize: 11, fontWeight: 700, color }}>{value}%</span>
-            </div>
-            <div style={{ height: 3, background: 'rgba(255,255,255,0.06)', borderRadius: 2, overflow: 'hidden' }}>
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${value}%` }}
-                transition={{ duration: 1.1, ease: 'easeOut', delay: 0.5 }}
-                style={{ height: '100%', borderRadius: 2, background: `linear-gradient(90deg, ${color}55, ${color})` }}
-              />
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Timestamp + AI attribution */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 10 }}>
-        <span style={{ fontSize: 8.5, color: 'rgba(255,255,255,0.22)' }}>Last run: {timestamp}</span>
-        <span style={{ fontSize: 8.5, color: '#00e5ff', opacity: 0.6, fontWeight: 600 }}>Powered by AI Core</span>
+      <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 10, marginTop: 4 }}>
+        <span style={{ fontSize: 9.5, color: 'rgba(255,255,255,0.45)' }}>
+          {confidence == null ? 'Confidence not assessed.' : `Confidence ${confidence}%.`} Computed from the analysed data.
+        </span>
       </div>
     </motion.div>
   )
 }
 
 /* ── Right column ───────────────────────────────────── */
-function RightColumn({ focusedAgent, agents, wasteResult, isUploadMode, uploadResult: _uploadResult }) {
+function RightColumn({ focusedAgent, agents, wasteResult }) {
   return (
     <div style={{
       height: '100%', display: 'flex', flexDirection: 'column',
@@ -845,7 +622,7 @@ function RightColumn({ focusedAgent, agents, wasteResult, isUploadMode, uploadRe
     }}>
       <AnimatePresence mode="wait">
         {focusedAgent ? (
-          <AgentDetailPanel key={focusedAgent} agentId={focusedAgent} agents={agents} wasteResult={wasteResult} isUploadMode={isUploadMode} />
+          <AgentDetailPanel key={focusedAgent} agentId={focusedAgent} agents={agents} wasteResult={wasteResult} />
         ) : (
           <motion.div
             key="idle"
@@ -870,10 +647,10 @@ function RightColumn({ focusedAgent, agents, wasteResult, isUploadMode, uploadRe
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
                 <div className="war-dot-pulse" style={{ width: 6, height: 6, borderRadius: '50%', background: '#00e5ff' }} />
                 <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.16em', color: '#00e5ff', textTransform: 'uppercase' }}>
-                  Live Reasoning
+                  Agent Findings
                 </span>
               </div>
-              <LiveReasoningFeed filterAgent={null} isUploadMode={isUploadMode} agents={agents} />
+              <FindingsFeed agents={agents} />
             </div>
             <PipelinePanel />
           </motion.div>
@@ -884,7 +661,7 @@ function RightColumn({ focusedAgent, agents, wasteResult, isUploadMode, uploadRe
 }
 
 /* ── Left column ────────────────────────────────────── */
-function LeftColumn({ loading, onRefresh, replayPhase, wasteResult, activeAgent, onSelectAgent, agents, isUploadMode }) {
+function LeftColumn({ loading, onRefresh, replayPhase, wasteResult, activeAgent, onSelectAgent, agents }) {
   return (
     <div style={{
       height: '100%', display: 'flex', flexDirection: 'column',
@@ -898,8 +675,8 @@ function LeftColumn({ loading, onRefresh, replayPhase, wasteResult, activeAgent,
           <span className="text-gradient-green">War Room</span>
         </h2>
         <p style={{ fontSize: 11, color: 'rgba(226,232,240,0.48)', lineHeight: 1.55, maxWidth: 220 }}>
-          7 autonomous agents — parallel analysis, priority escalation,
-          reasoning through {isUploadMode ? 'your uploaded organizational data.' : 'simulated smart-campus resource logs.'}
+          7 analysis agents over synthetic campus readings. Water and energy exceptions
+          are detected by a baseline rule; rules compute the findings.
         </p>
       </div>
 
@@ -930,25 +707,20 @@ function LeftColumn({ loading, onRefresh, replayPhase, wasteResult, activeAgent,
               {replayPhase === 'resetting'  ? 'Resetting System'    :
                replayPhase === 'sequencing' ? 'Running Sequence'    :
                replayPhase === 'done'       ? 'Sequence Complete'   :
-               'System Online'}
+               'Results loaded'}
             </span>
           </div>
           <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.22)' }}>
-            {replayPhase ? 'Multi-agent pipeline' : 'All systems operational'}
+            {replayPhase ? 'Multi-agent pipeline' : 'Simulated data'}
           </span>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
           {AGENT_META.map((meta, i) => {
             const currentIdx = AGENT_META.findIndex(m => m.id === activeAgent)
-            let statusLabel = 'Active'
+            let statusLabel
             let statusColor = meta.color
 
-            // Check if this agent was skipped in an upload run
-            const agentEntry = agents?.find?.(a =>
-              a.agent?.toLowerCase().includes(meta.label.toLowerCase()) ||
-              (meta.id === 'decision' && a.agent?.toLowerCase().includes('decision'))
-            )
-            const isSkipped = agentEntry?.status === 'skipped'
+            const status = entryFor(agents, meta)?.status
 
             if (replayPhase === 'resetting') {
               statusLabel = '— Queued'
@@ -967,22 +739,17 @@ function LeftColumn({ loading, onRefresh, replayPhase, wasteResult, activeAgent,
             } else if (replayPhase === 'done') {
               statusLabel = '✓ Completed'
               statusColor = '#00ff88'
-            } else if (isSkipped) {
-              statusLabel = '⊘ Skipped'
-              statusColor = '#475569'
+            } else if (meta.id === 'waste' && wasteResult) {
+              statusLabel = '✓ Done'
+              statusColor = '#00ff88'
+            } else if (!status || status === 'standby' || status === 'skipped') {
+              statusLabel = status === 'standby' ? 'Standby' : status === 'skipped' ? '⊘ Skipped' : 'No result'
+              statusColor = '#64748b'
+            } else if (meta.id === activeAgent) {
+              statusLabel = '◉ Selected'
             } else {
-              const isWasteAnalyzed = meta.id === 'waste' && !!wasteResult
-              const isSelected = meta.id === activeAgent
-              if (isSelected) {
-                statusLabel = '◉ Active'
-                statusColor = meta.color
-              } else if (isWasteAnalyzed) {
-                statusLabel = '✓ Done'
-                statusColor = '#00ff88'
-              } else {
-                statusLabel = 'Online'
-                statusColor = meta.color + '99'
-              }
+              statusLabel = 'Analyzed'
+              statusColor = meta.color + '99'
             }
 
             return (
@@ -1088,7 +855,7 @@ function LeftColumn({ loading, onRefresh, replayPhase, wasteResult, activeAgent,
         flexShrink: 0,
       }}>
         <p style={{ fontSize: 10, color: 'rgba(0,229,255,0.70)', lineHeight: 1.55, letterSpacing: '0.04em' }}>
-          Click an agent node or control above to inspect AI reasoning.
+          Click an agent node or control above to inspect its findings.
         </p>
       </div>
     </div>
@@ -1150,10 +917,7 @@ function CenterStage({ agents, activeAgent, setActiveAgent, wasteResult }) {
             onClick={handleClick}
             onMouseEnter={setHovered}
             onMouseLeave={() => setHovered(null)}
-            agentData={agents?.find?.(a =>
-              a.agent?.toLowerCase().includes(meta.label.toLowerCase()) ||
-              (meta.id === 'decision' && a.agent?.toLowerCase().includes('decision'))
-            )}
+            agentData={entryFor(agents, meta)}
             isAnalyzed={meta.id === 'waste' && !!wasteResult}
           />
         ))}
@@ -1165,15 +929,12 @@ function CenterStage({ agents, activeAgent, setActiveAgent, wasteResult }) {
 }
 
 /* ── Main export ────────────────────────────────────── */
-export default function AgentWarRoom({ initialData, wasteResult, uploadResult }) {
-  const [agents,       setAgents]      = useState(uploadResult?.war_room || initialData)
+export default function AgentWarRoom({ initialData, wasteResult }) {
+  const [agents,       setAgents]      = useState(initialData)
+  const [reloadFailed, setReloadFailed] = useState(false)
   const [loading,      setLoading]     = useState(false)
   const [activeAgent,  setActiveAgent] = useState(null)
   const [replayPhase,  setReplayPhase] = useState(null) // null | 'resetting' | 'sequencing' | 'done'
-
-  useEffect(() => {
-    if (uploadResult?.war_room) setAgents(uploadResult.war_room)
-  }, [uploadResult])
 
   const delay = (ms) => new Promise(r => setTimeout(r, ms))
 
@@ -1195,20 +956,17 @@ export default function AgentWarRoom({ initialData, wasteResult, uploadResult })
     await delay(300)
     setReplayPhase(null)
 
-    if (uploadResult?.war_room) {
-      setAgents(uploadResult.war_room)
-    } else {
-      try {
-        const res = await getWarRoom()
-        setAgents(res.data.war_room)
-      } catch { /* war room reload failed silently */ }
+    try {
+      const res = await getWarRoom()
+      setAgents(res.data.war_room)
+      setReloadFailed(false)
+    } catch {
+      setReloadFailed(true)
     }
     setLoading(false)
-  }, [loading, uploadResult])
+  }, [loading])
 
   const isEmpty = !agents?.length
-
-  const rightFocused = activeAgent
 
   return (
     <section
@@ -1265,6 +1023,12 @@ export default function AgentWarRoom({ initialData, wasteResult, uploadResult })
       {/* Ambient particles */}
       <BackgroundParticles />
 
+      {reloadFailed && (
+        <p role="alert" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 20, color: '#fca5a5', fontSize: 12 }}>
+          Could not reload. The findings shown are from the previous run.
+        </p>
+      )}
+
       {/* ── Content ── */}
       {isEmpty ? (
         <div style={{
@@ -1293,9 +1057,9 @@ export default function AgentWarRoom({ initialData, wasteResult, uploadResult })
           alignItems: 'stretch',
           padding: 'clamp(66px, 9vh, 88px) clamp(16px, 3.5vw, 48px) 16px',
         }}>
-          <LeftColumn loading={loading} onRefresh={replayAll} replayPhase={replayPhase} wasteResult={wasteResult} activeAgent={activeAgent} onSelectAgent={setActiveAgent} agents={agents} isUploadMode={!!uploadResult} />
+          <LeftColumn loading={loading} onRefresh={replayAll} replayPhase={replayPhase} wasteResult={wasteResult} activeAgent={activeAgent} onSelectAgent={setActiveAgent} agents={agents} />
           <CenterStage agents={agents} activeAgent={activeAgent} setActiveAgent={setActiveAgent} wasteResult={wasteResult} />
-          <RightColumn focusedAgent={rightFocused} agents={agents} wasteResult={wasteResult} isUploadMode={!!uploadResult} uploadResult={uploadResult} />
+          <RightColumn focusedAgent={activeAgent} agents={agents} wasteResult={wasteResult} />
         </div>
       )}
     </section>

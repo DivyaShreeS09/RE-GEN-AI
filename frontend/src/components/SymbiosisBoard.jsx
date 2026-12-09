@@ -98,7 +98,7 @@ export default function SymbiosisBoard({ onSelectOpportunity }) {
           disabled={busy}
           onClick={load}
           className="flex items-center gap-2 rounded-lg
-            bg-emerald-600 px-4 py-2 text-white"
+            bg-emerald-700 px-4 py-2 text-white"
         >
           <RefreshCw size={16} />
           {busy ? 'Loading...' : 'Refresh opportunities'}
