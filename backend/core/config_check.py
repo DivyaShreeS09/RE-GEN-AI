@@ -24,6 +24,10 @@ def problems(env=None):
         errors.append("REGEN_DEV_IDENTITY must not be set in production.")
     if env.get("REGEN_ALLOW_SIMULATION") == "1":
         warnings.append("REGEN_ALLOW_SIMULATION=1 lets simulated devices exist; keep it off for real facilities.")
+    if env.get("REGEN_WORKERS", "continuous") not in ("continuous", "manual"):
+        errors.append("REGEN_WORKERS must be 'continuous' or 'manual'.")
+    if env.get("REGEN_WORKERS") == "manual":
+        warnings.append("REGEN_WORKERS=manual: no continuous monitoring; evaluations, reports and investigations run only when a member requests them.")
     if env.get("REGEN_AI_PROVIDER", "offline") not in ("offline", "ollama", "gemini", "groq", "auto"):
         errors.append("REGEN_AI_PROVIDER is not a recognised value.")
     for name in ("REGEN_DEVICE_REQUESTS_PER_MIN", "REGEN_DEVICE_OBSERVATIONS_PER_MIN", "REGEN_SMTP_PORT"):

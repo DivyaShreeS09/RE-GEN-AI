@@ -1,5 +1,5 @@
 import RecoveryIntelligence, { MissionBudget } from './RecoveryIntelligence'
-import { refreshRecoveryMission, executeAnalysisMission, readExecutionJob } from '../api'
+import { refreshRecoveryMission, executeAnalysisMission, readExecutionJob, runExecutionJob, workersMode } from '../api'
 import { useEffect, useRef, useState } from 'react'
 import { readBusinessChannels, clarifyMaterial, createMission, readMission, updateMission, downloadPassport, openMaterialMissions, groupMissions, requestFacilityReview, saveMaterialPhoto, startAnalysisMission, advanceAnalysisMission } from '../api'
 
@@ -132,6 +132,8 @@ export default function RecoveryMission({ analysisId, opportunity, openedMission
       localStorage.setItem('regen-job-' + mission.id, data.id)
       setJobId({missionId: mission.id, id: data.id})
       setNotice('Investigation: ' + data.status)
+      // With no background worker the member's own request runs it now, under their authorization; nothing waits in a queue.
+      if (await workersMode() === 'manual') await runExecutionJob(data.id)
     } catch {
       setError('Execution paused. Committed checkpoints remain saved.')
 

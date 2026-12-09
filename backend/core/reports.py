@@ -1,5 +1,6 @@
 """Evidence-backed site report. Every figure is computed from stored observations, alerts, work orders or recorded outcomes."""
 import logging
+import os
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -153,6 +154,12 @@ class ReportJob(Base):
 JOB_LEASE, JOB_ATTEMPTS, JOB_PENDING_PER_SITE, JOB_KEEP = timedelta(minutes=10), 3, 5, timedelta(days=30)
 
 
+def manual_workers():
+    """Hosted staging without a background worker: REGEN_WORKERS=manual. Nothing runs continuously; work the member asks for is
+    done at the request, under that member's authorization, instead of waiting in a queue nobody serves."""
+    return os.getenv("REGEN_WORKERS", "continuous") == "manual"
+
+
 def job_view(job):
     return dict(id=job.id, site_id=job.site_id, status=job.status, progress=job.progress, start=job.start, end=job.end,
                 requested_by=job.requested_by, error=job.error, created_at=as_utc(job.created_at).isoformat(),
@@ -185,7 +192,12 @@ def request_report(site_id: str, body: ReportRequest, member: Member = Depends(e
         db.add(job)
         db.commit()
         log_access(member.tenant, member.subject, "report_requested")
-        return job_view(job)
+        view = job_view(job)
+    if manual_workers():
+        process_report_jobs(only=view["id"])
+        with Session(engine) as db:
+            return job_view(db.get(ReportJob, view["id"]))
+    return view
 
 
 def owned_job(db, job_id, member):
@@ -221,7 +233,7 @@ def download_report(job_id: str, member: Member = Depends(require_member)):
     return JSONResponse(result, headers={"Content-Disposition": "attachment; filename=" + name})
 
 
-def process_report_jobs(limit=3, now=None):
+def process_report_jobs(limit=3, now=None, only=None):
     """Worker side. A job is claimed with a lease; an interrupted job is retaken after it expires, at most JOB_ATTEMPTS times."""
     now = now or utc_now()
     done = dict(done=0, failed=0)
@@ -230,7 +242,10 @@ def process_report_jobs(limit=3, now=None):
     with Session(engine) as db:
         db.execute(delete(ReportJob).where(ReportJob.finished_at < now - JOB_KEEP))
         db.commit()
-        ids = db.scalars(select(ReportJob.id).where(claimable).order_by(ReportJob.created_at).limit(limit)).all()
+        pick = select(ReportJob.id).where(claimable)
+        if only:
+            pick = pick.where(ReportJob.id == only)
+        ids = db.scalars(pick.order_by(ReportJob.created_at).limit(limit)).all()
     for job_id in ids:
         with Session(engine) as db:
             claimed = db.execute(update(ReportJob).where(ReportJob.id == job_id, claimable).values(

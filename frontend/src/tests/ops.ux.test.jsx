@@ -5,10 +5,10 @@ import Onboarding from '../components/ops/Onboarding'
 import { devicesFor, tabsFor } from '../components/ops/model'
 import templates from '../../../backend/data/facility_templates.json'
 
-const state = vi.hoisted(() => ({ signed: true, claims: { tenant: 't-1', role: 'admin', sites: null, name: null, email: null } }))
+const state = vi.hoisted(() => ({ workers: 'continuous', signed: true, claims: { tenant: 't-1', role: 'admin', sites: null, name: null, email: null } }))
 vi.mock('../api', () => ({
   SESSION_ENDED: 'regen-session-ended', isSignedIn: () => state.signed, sessionClaims: () => state.claims, signIn: vi.fn(), signOut: vi.fn(),
-  finishSignIn: () => Promise.resolve(false), localDemoAvailable: () => false, identityConfigured: () => false, http: {},
+  finishSignIn: () => Promise.resolve(false), workersMode: () => Promise.resolve(state.workers), localDemoAvailable: () => false, identityConfigured: () => false, http: {},
 }))
 const ops = vi.hoisted(() => ({
   listSites: vi.fn(), getSite: vi.fn(), listTemplates: vi.fn(), createSite: vi.fn(), createZone: vi.fn(), saveTemplate: vi.fn(), listNotifications: vi.fn(),
@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   sessionStorage.clear()
   state.signed = true
+  state.workers = 'continuous'
   state.claims = { tenant: 't-1', role: 'admin', sites: null, name: null, email: null }
   zoneId = 0
   ops.listSites.mockResolvedValue([])
@@ -61,6 +62,18 @@ describe('workspace entry', () => {
     expect(await screen.findByRole('button', { name: 'Sign in with your organization' })).toBeDisabled()
     expect(screen.getByText(/Sign-in is not set up/)).toBeInTheDocument()
     expect(screen.queryByText(/Local development only/)).toBeNull()
+  })
+
+  it('says plainly that a hosted staging deployment has no background worker, and only then', async () => {
+    state.workers = 'manual'
+    const { unmount } = render(<OperationsWorkspace />)
+    expect(await screen.findByText(/there is no background worker here/)).toBeInTheDocument()
+    expect(screen.getByText(/does not watch your facility continuously/)).toBeInTheDocument()
+    unmount()
+    state.workers = 'continuous'
+    render(<OperationsWorkspace />)
+    await screen.findByRole('heading', { name: 'Set up your first facility' })
+    expect(screen.queryByText(/no background worker/)).toBeNull()
   })
 
   it('shows the sections that apply to a facility', () => {
