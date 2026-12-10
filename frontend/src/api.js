@@ -97,7 +97,29 @@ async function sendSignInLink(create = false) {
 }
 
 /** `create` asks for a link that can also register a new account (organization creation); sign-in alone never creates one. */
-export async function signIn({ create = false } = {}) {
+const sha256Challenge = async verifier => base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
+
+let methods
+/** Which sign-in methods this Supabase project offers, from its public settings. Google is used whenever it is enabled; otherwise the emailed link. */
+export const authMethods = () => {
+  if (!supabaseConfigured()) return Promise.resolve({ google: false })
+  return (methods ||= fetch(`${supabaseUrl}/auth/v1/settings`, { credentials: 'omit', headers: { apikey: supabaseKey } })
+    .then(r => (r.ok ? r.json() : null)).then(d => ({ google: d?.external?.google === true }))
+    .catch(() => { methods = undefined; return { google: false } }))
+}
+
+/** Authorization-code flow with PKCE through Supabase. Only the identity scopes are requested: nothing from Gmail, Drive, Calendar or Contacts. */
+async function continueWithGoogle(intent) {
+  const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)))
+  localStorage.setItem('regen-pkce', JSON.stringify({ verifier, at: Date.now(), intent, destination: sessionStorage.getItem('regen-signin-destination') }))
+  const url = new URL(`${supabaseUrl}/auth/v1/authorize`)
+  url.search = new URLSearchParams({ provider: 'google', redirect_to: redirectUri(), scopes: 'email profile', prompt: 'select_account',
+    code_challenge: await sha256Challenge(verifier), code_challenge_method: 's256' })
+  location.assign(url)
+}
+
+/** `method: 'email'` forces the emailed link (existing members only); otherwise Google when the project offers it. */
+export async function signIn({ create = false, method } = {}) {
   if (accessToken && Date.now() < expiresAt) return true
   if (import.meta.env.DEV && localDemoAvailable()) {
     const {data} = await axios.post('/api/dev/session', {}, {headers: {'X-Regen-Local': '1'}})
@@ -106,7 +128,10 @@ export async function signIn({ create = false } = {}) {
     api.defaults.headers.common.Authorization = 'Bearer ' + accessToken
     return true
   }
-  if (supabaseConfigured()) { await sendSignInLink(create); return false }   // continues when the emailed link is opened
+  if (supabaseConfigured()) {
+    if (method !== 'email' && (await authMethods()).google) { await continueWithGoogle(create ? 'create' : 'signin'); return false }
+    await sendSignInLink(create && method !== 'email'); return false
+  }   // continues when the emailed link is opened
   const endpoint = issuerEndpoint(import.meta.env.VITE_OIDC_AUTHORIZE_URL)
   if (!clientId) throw new Error('Facility sign-in has not been configured.')
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)))
@@ -123,7 +148,9 @@ export async function signIn({ create = false } = {}) {
 let callback
 export function finishSignIn() {
   const params = new URLSearchParams(location.search)
-  const failedLink = new URLSearchParams(location.hash.slice(1)).has('error')   // Supabase reports an expired link in the fragment
+  const fragment = new URLSearchParams(location.hash.slice(1))
+  const failedLink = fragment.has('error')   // Supabase reports an expired link, or a refused sign-up, in the fragment
+  const problem = params.get('error_code') || fragment.get('error_code') || params.get('error') || fragment.get('error')
   if (!params.has('code') && !params.has('error') && !failedLink) return callback || Promise.resolve(false)
   const hosted = supabaseConfigured()
   const store = hosted ? localStorage : sessionStorage
@@ -134,9 +161,12 @@ export function finishSignIn() {
     const pending = saved && JSON.parse(saved)
     // Email links stay valid for an hour; an authorization-code redirect must be completed within ten minutes.
     const maxAge = hosted ? 3600000 : 600000
+    if (hosted && problem === 'signup_disabled') throw new Error('New accounts cannot be created right now. Try again later.')
+    if (hosted && problem === 'access_denied') throw new Error('Sign-in was cancelled.')
     if (!params.has('code') || !pending || (!hosted && params.get('state') !== pending.state) || Date.now() - pending.at > maxAge)
       throw new Error('Facility sign-in expired or was declined.')
     if (hosted && pending.destination) sessionStorage.setItem('regen-signin-destination', pending.destination)
+    if (hosted && pending.intent) sessionStorage.setItem('regen-signin-intent', pending.intent)
     const res = hosted
       ? await fetch(`${supabaseUrl}/auth/v1/token?grant_type=pkce`, { method: 'POST', credentials: 'omit', redirect: 'error', headers: supabaseHeaders,
         body: JSON.stringify({ auth_code: params.get('code'), code_verifier: pending.verifier }) })
@@ -187,7 +217,7 @@ export function signOut() {
   expiresAt = 0
   callback = undefined
   delete api.defaults.headers.common.Authorization
-  for (const key of ['regen-pkce', 'regen-site', 'regen-signin-destination']) sessionStorage.removeItem(key)
+  for (const key of ['regen-pkce', 'regen-site', 'regen-signin-destination', 'regen-signin-intent']) sessionStorage.removeItem(key)
   localStorage.removeItem('regen-pkce')
   const logout = import.meta.env.VITE_OIDC_LOGOUT_URL
   if (logout) location.assign(issuerEndpoint(logout))

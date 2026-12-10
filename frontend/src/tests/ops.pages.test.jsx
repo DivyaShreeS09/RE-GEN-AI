@@ -28,7 +28,7 @@ vi.mock('../api', () => {
   }
   return {
     http: { get: vi.fn(url => (url.endsWith('/report') ? new Promise(() => {}) : Promise.resolve({ data: body(url) }))), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
-    signIn: vi.fn(), isSignedIn: () => true, sessionClaims: () => null, registrationState: () => Promise.resolve('open'),
+    signIn: vi.fn(), isSignedIn: () => true, sessionClaims: () => null, registrationState: () => Promise.resolve('open'), authMethods: () => Promise.resolve({ google: false }),
   }
 })
 

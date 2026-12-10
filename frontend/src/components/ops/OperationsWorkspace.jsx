@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, ClipboardCheck, FileText, Plus } from 'lucide-react'
-import { SESSION_ENDED, emailSignIn, finishSignIn, isSignedIn, registrationState, sessionClaims, signIn, signOut, workersMode } from '../../api'
+import { SESSION_ENDED, authMethods, emailSignIn, finishSignIn, isSignedIn, registrationState, sessionClaims, signIn, signOut, workersMode } from '../../api'
 import { getSite, listNotifications, listSites, markNotificationRead } from '../../opsApi'
 import { AsyncView, Notice, OriginBadge, SeverityBadge } from './ui'
 import { ago, useAsync } from './helpers'
@@ -99,6 +99,7 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
   const [welcomed, setWelcomed] = useState(null)   // the facility just created
   const [workers, setWorkers] = useState('continuous')
   const [registration, setRegistration] = useState(null)   // 'open' | 'full' | 'closed' | 'unavailable', asked of the server
+  const [google, setGoogle] = useState(false)               // the identity project offers Google sign-in
   const [, setTick] = useState(0)
   useEffect(() => { let live = true; workersMode().then(mode => { if (live) setWorkers(mode) }); return () => { live = false } }, [])
   const claims = signed ? sessionClaims() : null
@@ -127,6 +128,7 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
     if (signed) return undefined
     let live = true
     registrationState().then(state => { if (live) setRegistration(state) })
+    authMethods().then(found => { if (live) setGoogle(found.google) })
     return () => { live = false }
   }, [signed])
 
@@ -144,17 +146,17 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
   const openZone = useCallback((key, id) => { setZoneFocus(id); setTab(key) }, [])
   const navigate = useCallback(key => { setTab(key); window.scrollTo?.(0, 0) }, [])
 
-  const doSignIn = async (create = false) => {
+  const doSignIn = async (create = false, method) => {
     setAuthBusy(true); setAuthError(null)
     try {
       sessionStorage.setItem('regen-signin-destination', signInDestination)
-      if (await signIn({ create })) { setSigned(true); setAuthNotice(null) } else if (emailSignIn()) { setAuthBusy(false); return } else return   // an emailed link continues the sign-in; otherwise redirecting to the identity provider
+      if (await signIn({ create, method })) { setSigned(true); setAuthNotice(null) } else if (emailSignIn()) { setAuthBusy(false); return } else return   // an emailed link continues the sign-in; otherwise redirecting to the identity provider
     } catch (e) { setAuthError(e.message) }
     setAuthBusy(false)
   }
   const doSignOut = () => { signOut(); setSiteId(''); setCreating(null); setWelcomed(null); setTab('overview'); setSigned(false); setAuthError(null); setAuthNotice('You are signed out.') }
 
-  if (!signed) return <SignInScreen busy={authBusy} error={authError} notice={authNotice} onSignIn={() => doSignIn(false)} onCreate={() => doSignIn(true)} registration={registration} />
+  if (!signed) return <SignInScreen busy={authBusy} error={authError} notice={authNotice} onSignIn={() => doSignIn(false)} onCreate={() => doSignIn(true)} onEmail={() => doSignIn(false, 'email')} registration={registration} google={google} />
 
   const list = sites.data || []
   const current = site.data && site.data.id === siteId ? site.data : null

@@ -2,11 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import OperationsWorkspace from '../components/ops/OperationsWorkspace'
 
-const state = vi.hoisted(() => ({ signed: false, claims: null, registration: 'open', configured: true }))
+const state = vi.hoisted(() => ({ signed: false, claims: null, registration: 'open', configured: true, google: false }))
 const api = vi.hoisted(() => ({ signIn: vi.fn(), signOut: vi.fn(), refreshSession: vi.fn() }))
 vi.mock('../api', () => ({
   SESSION_ENDED: 'regen-session-ended', isSignedIn: () => state.signed, sessionClaims: () => (state.signed ? state.claims : null), signIn: api.signIn, signOut: api.signOut,
-  refreshSession: api.refreshSession, finishSignIn: () => Promise.resolve(false), registrationState: () => Promise.resolve(state.registration), emailSignIn: () => true,
+  refreshSession: api.refreshSession, finishSignIn: () => Promise.resolve(false), registrationState: () => Promise.resolve(state.registration), authMethods: () => Promise.resolve({ google: state.google }), emailSignIn: () => true,
   workersMode: () => Promise.resolve('continuous'), localDemoAvailable: () => false, identityConfigured: () => state.configured, http: {},
 }))
 const ops = vi.hoisted(() => ({
@@ -23,7 +23,8 @@ const failure = (status, detail) => Object.assign(new Error('failed'), { respons
 beforeEach(() => {
   vi.clearAllMocks()
   sessionStorage.clear()
-  Object.assign(state, { signed: false, claims: null, registration: 'open', configured: true })
+  Object.assign(state, { signed: false, claims: null, registration: 'open', configured: true, google: false })
+  sessionStorage.clear()
   ops.listSites.mockResolvedValue([])
   ops.getOnboarding.mockResolvedValue({ registration: 'open', organization: null })
   api.signIn.mockResolvedValue(false)
@@ -44,10 +45,29 @@ describe('Facility Operations gate', () => {
     render(<OperationsWorkspace />)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create an organization' })).toBeEnabled())
     click('Sign in to an existing organization')
-    await waitFor(() => expect(api.signIn).toHaveBeenLastCalledWith({ create: false }))
+    await waitFor(() => expect(api.signIn).toHaveBeenLastCalledWith({ create: false, method: undefined }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create an organization' })).toBeEnabled())
     click('Create an organization')
-    await waitFor(() => expect(api.signIn).toHaveBeenLastCalledWith({ create: true }))
+    await waitFor(() => expect(api.signIn).toHaveBeenLastCalledWith({ create: true, method: undefined }))
+  })
+
+  it('with Google enabled: both options continue with Google, ask only for name and email, and keep an emailed link for existing members', async () => {
+    state.google = true
+    render(<OperationsWorkspace />)
+    expect(await screen.findByText(/Both options continue with Google/)).toBeInTheDocument()
+    expect(screen.getByText(/only for your name and email address/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create an organization' })).toBeEnabled())
+    click('Create an organization')
+    await waitFor(() => expect(api.signIn).toHaveBeenLastCalledWith({ create: true, method: undefined }))
+    click('Use an emailed sign-in link instead (existing members only)')
+    await waitFor(() => expect(api.signIn).toHaveBeenLastCalledWith({ create: false, method: 'email' }))
+  })
+
+  it('without Google the emailed-link wording is used and no Google text appears', async () => {
+    render(<OperationsWorkspace />)
+    await screen.findByRole('button', { name: 'Create an organization' })
+    expect(screen.queryByText(/continue with Google/)).toBeNull()
+    expect(screen.getByText(/one-time link to verify your address/)).toBeInTheDocument()
   })
 
   it.each([['full', /capacity has been reached/], ['closed', /currently closed/]])('disables creation, and says why, when registration is %s', async (value, message) => {
@@ -122,6 +142,12 @@ describe('organization onboarding after a verified sign-in', () => {
     expect(await screen.findByText(/does not include it yet/, {}, { timeout: 5000 })).toBeInTheDocument()
     act(() => { click('Sign out') })
     expect(api.signOut).toHaveBeenCalled()
+  })
+
+  it('tells a returning visitor with no organization that they can create one', async () => {
+    sessionStorage.setItem('regen-signin-intent', 'signin')
+    render(<OperationsWorkspace />)
+    expect(await screen.findByText(/not part of an organization yet/, {}, { timeout: 5000 })).toBeInTheDocument()
   })
 
   it('explains an unverified email', async () => {

@@ -21,6 +21,7 @@ export default function OrganizationSetup({ account, onReady, onSignOut }) {
   const [error, setError] = useState(null)
   const input = useRef(null)
   const email = sessionClaims()?.email
+  const returning = sessionStorage.getItem('regen-signin-intent') === 'signin'   // chose Sign in, but this account has no organization yet
 
   async function finish() {
     setState({ status: 'finishing' })
@@ -86,6 +87,7 @@ export default function OrganizationSetup({ account, onReady, onSignOut }) {
         <div>
           <h2 id="org-setup-title" className="text-xl font-bold text-white">Create your organization</h2>
           <p className="text-sm text-slate-400 mt-2">{email ? <>Your email <span className="break-all font-semibold text-slate-200">{email}</span> is verified.</> : 'Your email is verified.'} Name your organization to continue.</p>
+          {returning && <p className="text-xs text-amber-300 mt-2">This account is not part of an organization yet, so you can create one now.</p>}
         </div>
         {body}
       </section>

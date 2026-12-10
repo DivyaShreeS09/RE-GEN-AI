@@ -328,6 +328,7 @@ def test_reviewed_services_stream_early_and_counts_deduplicate(token_for, region
 
 def test_optional_research_reaches_deadline_while_semantic_batch_is_pending(monkeypatch, token_for):
     import json
+    import math
     import time
     import main
     from core import material_intelligence, search_research
@@ -358,7 +359,9 @@ def test_optional_research_reaches_deadline_while_semantic_batch_is_pending(monk
     initial_plan = snapshots[1]["items"][0]["intelligence"]
     terminal = next(snapshot for snapshot in snapshots if snapshot.get("researched_items"))
     assert initial_plan["pathways"] and initial_plan["research_status"] == "pending"
-    assert 0 < deadline_seen[0] <= 0.1
+    # What remains is the difference of two absolute clock readings, so it can exceed the 0.1 s budget only by their floating-point
+    # rounding (about 1e-11 at this uptime), never by real time: bound it by the clock's own precision instead of a bare 0.1.
+    assert 0 < deadline_seen[0] <= 0.1 + 4 * math.ulp(time.monotonic())
     assert terminal["items"][0]["intelligence"]["research_status"] == "deadline_reached"
     assert not terminal.get("planned_items")
     assert terminal["research_timings_ms"]["optional_research_ms"] < 220

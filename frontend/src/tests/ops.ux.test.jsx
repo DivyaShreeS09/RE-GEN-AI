@@ -8,7 +8,7 @@ import templates from '../../../backend/data/facility_templates.json'
 const state = vi.hoisted(() => ({ workers: 'continuous', signed: true, claims: { tenant: 't-1', role: 'admin', sites: null, name: null, email: null } }))
 vi.mock('../api', () => ({
   SESSION_ENDED: 'regen-session-ended', isSignedIn: () => state.signed, sessionClaims: () => state.claims, signIn: vi.fn(), signOut: vi.fn(),
-  finishSignIn: () => Promise.resolve(false), registrationState: () => Promise.resolve('open'), refreshSession: () => Promise.resolve(false), emailSignIn: () => false, workersMode: () => Promise.resolve(state.workers), localDemoAvailable: () => false, identityConfigured: () => false, http: {},
+  finishSignIn: () => Promise.resolve(false), registrationState: () => Promise.resolve('open'), authMethods: () => Promise.resolve({ google: false }), refreshSession: () => Promise.resolve(false), emailSignIn: () => false, workersMode: () => Promise.resolve(state.workers), localDemoAvailable: () => false, identityConfigured: () => false, http: {},
 }))
 const ops = vi.hoisted(() => ({
   listSites: vi.fn(), getSite: vi.fn(), listTemplates: vi.fn(), createSite: vi.fn(), createZone: vi.fn(), saveTemplate: vi.fn(), listNotifications: vi.fn(),

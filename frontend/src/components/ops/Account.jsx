@@ -5,7 +5,7 @@ import { Notice } from './ui'
 import { ROLE_LABELS } from './labels'
 
 /** Branded entry to the authenticated workspace. All authentication happens at the identity provider (or, in development, the local demo API). */
-export function SignInScreen({ busy, error, notice, onSignIn, onCreate, registration }) {
+export function SignInScreen({ busy, error, notice, onSignIn, onCreate, onEmail, registration, google }) {
   const demo = import.meta.env.DEV && localDemoAvailable()   // compiled out of production builds
   const configured = identityConfigured()
   return (
@@ -33,9 +33,13 @@ export function SignInScreen({ busy, error, notice, onSignIn, onCreate, registra
           </div>
           {configured && registration === 'full' && <Notice>Registration capacity has been reached, so new organizations cannot be created right now. Existing organizations can still sign in.</Notice>}
           {configured && registration === 'closed' && <Notice>Creating new organizations is currently closed. Existing organizations can still sign in.</Notice>}
-          {configured
-            ? <p className="text-xs text-slate-400">We email you a one-time link to verify your address. RE:GEN AI never sees or stores a password.</p>
-            : <Notice>Sign-in is not set up for this deployment. Your administrator needs to connect an identity provider.</Notice>}
+          {configured && google && (
+            <>
+              <p className="text-xs text-slate-400">Both options continue with Google. We ask Google only for your name and email address, nothing else from your account. RE:GEN AI never sees or stores a password.</p>
+              <button type="button" className="text-xs text-cyan-300 underline" disabled={busy} onClick={onEmail}>Use an emailed sign-in link instead (existing members only)</button>
+            </>)}
+          {configured && !google && <p className="text-xs text-slate-400">We email you a one-time link to verify your address. RE:GEN AI never sees or stores a password.</p>}
+          {!configured && <Notice>Sign-in is not set up for this deployment. Your administrator needs to connect an identity provider.</Notice>}
         </>
       )}
     </section>
