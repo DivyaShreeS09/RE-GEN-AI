@@ -8,7 +8,7 @@ import templates from '../../../backend/data/facility_templates.json'
 const state = vi.hoisted(() => ({ workers: 'continuous', signed: true, claims: { tenant: 't-1', role: 'admin', sites: null, name: null, email: null } }))
 vi.mock('../api', () => ({
   SESSION_ENDED: 'regen-session-ended', isSignedIn: () => state.signed, sessionClaims: () => state.claims, signIn: vi.fn(), signOut: vi.fn(),
-  finishSignIn: () => Promise.resolve(false), workersMode: () => Promise.resolve(state.workers), localDemoAvailable: () => false, identityConfigured: () => false, http: {},
+  finishSignIn: () => Promise.resolve(false), registrationState: () => Promise.resolve('open'), refreshSession: () => Promise.resolve(false), emailSignIn: () => false, workersMode: () => Promise.resolve(state.workers), localDemoAvailable: () => false, identityConfigured: () => false, http: {},
 }))
 const ops = vi.hoisted(() => ({
   listSites: vi.fn(), getSite: vi.fn(), listTemplates: vi.fn(), createSite: vi.fn(), createZone: vi.fn(), saveTemplate: vi.fn(), listNotifications: vi.fn(),
@@ -59,7 +59,8 @@ describe('workspace entry', () => {
     state.signed = false
     act(() => { window.dispatchEvent(new Event('regen-session-ended')) })
     expect(screen.getByText('Your session has expired. Sign in again to continue.')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Sign in with your organization' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Sign in to an existing organization' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Create an organization' })).toBeDisabled()
     expect(screen.getByText(/Sign-in is not set up/)).toBeInTheDocument()
     expect(screen.queryByText(/Local development only/)).toBeNull()
   })

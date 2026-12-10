@@ -5,7 +5,7 @@ import { Notice } from './ui'
 import { ROLE_LABELS } from './labels'
 
 /** Branded entry to the authenticated workspace. All authentication happens at the identity provider (or, in development, the local demo API). */
-export function SignInScreen({ busy, error, notice, onSignIn }) {
+export function SignInScreen({ busy, error, notice, onSignIn, onCreate, registration }) {
   const demo = import.meta.env.DEV && localDemoAvailable()   // compiled out of production builds
   const configured = identityConfigured()
   return (
@@ -25,10 +25,16 @@ export function SignInScreen({ busy, error, notice, onSignIn }) {
         </div>
       ) : (
         <>
-          <button type="button" className="ops-btn ops-btn-primary w-full justify-center" disabled={busy || !configured} onClick={onSignIn}>
-            {busy ? 'Signing in…' : 'Sign in with your organization'}</button>
+          <div className="space-y-3">
+            <button type="button" className="ops-btn ops-btn-primary w-full justify-center" disabled={busy || !configured || registration !== 'open'} onClick={onCreate}>
+              Create an organization</button>
+            <button type="button" className="ops-btn w-full justify-center" disabled={busy || !configured} onClick={onSignIn}>
+              {busy ? 'Signing in…' : 'Sign in to an existing organization'}</button>
+          </div>
+          {configured && registration === 'full' && <Notice>Registration capacity has been reached, so new organizations cannot be created right now. Existing organizations can still sign in.</Notice>}
+          {configured && registration === 'closed' && <Notice>Creating new organizations is currently closed. Existing organizations can still sign in.</Notice>}
           {configured
-            ? <p className="text-xs text-slate-400">You continue to your organization’s sign-in page. RE:GEN AI never sees or stores your password.</p>
+            ? <p className="text-xs text-slate-400">We email you a one-time link to verify your address. RE:GEN AI never sees or stores a password.</p>
             : <Notice>Sign-in is not set up for this deployment. Your administrator needs to connect an identity provider.</Notice>}
         </>
       )}

@@ -78,12 +78,15 @@ async def public_or_member(request: Request) -> Member:
         return Member(PUBLIC_TENANT, "anonymous", "viewer", ())
 
 
-async def require_member(request: Request) -> Member:
-    if hasattr(request.state, "member"):
-        return request.state.member
+def _bearer(request):
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not 0 < len(token) <= 16000:
         raise HTTPException(401, "Authentication required.")
+    return token
+
+
+def _verified_claims(token):
+    """The signed claims of a token issued by the configured provider. ValueError when the token is not acceptable."""
     issuer = os.getenv("REGEN_AUTH_ISSUER")
     audience = os.getenv("REGEN_AUTH_AUDIENCE")
     cert_file = os.getenv("REGEN_AUTH_CERT_FILE")
@@ -93,13 +96,46 @@ async def require_member(request: Request) -> Member:
         cert = Path(cert_file).read_bytes()
     except OSError:
         raise HTTPException(503, "Signing certificate unavailable.")
+    # Only asymmetric algorithms, and only against the pinned public key: the key type must match the algorithm.
+    if jwt.decode_header(token).get("alg") not in ("RS256", "ES256"):
+        raise ValueError()
+    claims = jwt.decode(token, certs=cert, audience=audience)
+    if claims["iss"] != issuer or claims.get("nbf", 0) > time.time():
+        raise ValueError()
+    return claims
+
+
+@dataclass(frozen=True)
+class Identity:
+    """A verified person with no organization claim: enough to create an organization, nothing more."""
+    subject: str
+    email: str
+
+
+async def require_identity(request: Request) -> Identity:
+    """A valid token whose email the identity provider has verified. Grants no access to any organization's records."""
+    token = _bearer(request)
     try:
-        # Only asymmetric algorithms, and only against the pinned public key: the key type must match the algorithm.
-        if jwt.decode_header(token).get("alg") not in ("RS256", "ES256"):
+        claims = _verified_claims(token)
+        subject, email, metadata = claims["sub"], claims["email"], claims["app_metadata"]
+        if not all(isinstance(x, str) and 0 < len(x) <= 128 for x in (subject, email)) or not isinstance(metadata, dict):
             raise ValueError()
-        claims = jwt.decode(token, certs=cert, audience=audience)
-        if claims["iss"] != issuer or claims.get("nbf", 0) > time.time():
-            raise ValueError()
+    except (TypeError, ValueError, KeyError, AttributeError):
+        from core import ratelimit
+        await _shared("anon", ratelimit.client_ip(request), ratelimit.allowance("REGEN_ANON_REQUESTS_PER_MIN", 120))
+        raise HTTPException(401, "Invalid access token.")
+    # The token hook derives this from the identity provider's own record; a user cannot write it (it is not user metadata).
+    if metadata.get("regen_email_verified") is not True:
+        raise HTTPException(403, "A verified email address is required.")
+    return Identity(subject, email)
+
+
+async def require_member(request: Request) -> Member:
+    if hasattr(request.state, "member"):
+        return request.state.member
+    token = _bearer(request)
+    try:
+        claims = _verified_claims(token)
         metadata = claims["app_metadata"]
         # Fail closed: organization-wide access is the explicit string "*"; a missing claim grants no site at all.
         scoped = metadata.get("regen_sites", [])
@@ -116,6 +152,13 @@ async def require_member(request: Request) -> Member:
         raise HTTPException(403, "Facility membership required.")
     if member.sites == ():
         raise HTTPException(403, "No facility access is granted to this account.")
+    if os.getenv("REGEN_MEMBERSHIP_SOURCE") == "database":
+        # Database membership is authoritative: the token must come from the membership hook, and the membership must still be active.
+        if metadata.get("regen_source") != "membership":
+            raise HTTPException(401, "Invalid access token.")
+        from core import onboarding
+        if not await run_in_threadpool(onboarding.membership_active, member.tenant, member.subject):
+            raise HTTPException(403, "Facility membership required.")
     if request.method not in ("GET", "HEAD") and member.role == "viewer":
         raise HTTPException(403, "Facility staff role required.")
     from core import ratelimit

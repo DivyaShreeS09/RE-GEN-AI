@@ -15,6 +15,8 @@ export const analyzeWaste = (waste_type, quantity_kg, details = {}) =>
 
 export const getWasteMaterials = () => api.get('/analyze/waste/materials')
 export const analyzeWater = () => api.get('/analyze/water')
+/** Public: whether new organizations can be registered now ('open', 'full' or 'closed'). Never throws. */
+export const registrationState = () => api.get('/v1/registration').then(r => r.data?.registration || 'closed').catch(() => 'unavailable')
 export const analyzeEnergy = () => api.get('/analyze/energy')
 export const getDashboardSummary = () => api.get('/dashboard/summary')
 export const getWarRoom = () => api.get('/agent-war-room')
@@ -37,6 +39,7 @@ export const BASE_URL = BASE
 
 // The OIDC client is public. Facility access tokens live only in memory.
 let accessToken = null
+let refreshToken = null   // memory only, like the access token: reloading the page asks for a new emailed link
 let expiresAt = 0
 /** Window event raised when the server stops accepting a token this page was using. */
 export const SESSION_ENDED = 'regen-session-ended'
@@ -76,9 +79,9 @@ let emailDialog = null
 export const registerEmailDialog = dialog => { emailDialog = dialog; return () => { if (emailDialog === dialog) emailDialog = null } }
 const supabaseHeaders = { apikey: supabaseKey, 'Content-Type': 'application/json' }
 
-async function sendSignInLink() {
+async function sendSignInLink(create = false) {
   if (!emailDialog) throw new Error('Facility sign-in is unavailable on this page.')
-  const email = await emailDialog.ask()
+  const email = await emailDialog.ask(create ? 'create' : 'signin')
   if (!email) throw new Error('Sign-in was cancelled.')
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)))
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
@@ -86,14 +89,15 @@ async function sendSignInLink() {
   localStorage.setItem('regen-pkce', JSON.stringify({ verifier, at: Date.now(), destination: sessionStorage.getItem('regen-signin-destination') }))
   const res = await fetch(`${supabaseUrl}/auth/v1/otp?redirect_to=${encodeURIComponent(redirectUri())}`, {
     method: 'POST', credentials: 'omit', headers: supabaseHeaders,
-    body: JSON.stringify({ email, create_user: false, code_challenge: challenge, code_challenge_method: 's256' }) })
+    body: JSON.stringify({ email, create_user: create, code_challenge: challenge, code_challenge_method: 's256' }) })
   // 4xx other than a rate limit is shown as the same neutral message, so the form does not reveal which addresses have access.
   if (res.status === 429) { localStorage.removeItem('regen-pkce'); emailDialog.close(); throw new Error('Too many sign-in emails were requested. Wait a few minutes and try again.') }
   if (res.status >= 500) { localStorage.removeItem('regen-pkce'); emailDialog.close(); throw new Error('The sign-in service is unavailable. Try again shortly.') }
   emailDialog.sent(email)
 }
 
-export async function signIn() {
+/** `create` asks for a link that can also register a new account (organization creation); sign-in alone never creates one. */
+export async function signIn({ create = false } = {}) {
   if (accessToken && Date.now() < expiresAt) return true
   if (import.meta.env.DEV && localDemoAvailable()) {
     const {data} = await axios.post('/api/dev/session', {}, {headers: {'X-Regen-Local': '1'}})
@@ -102,7 +106,7 @@ export async function signIn() {
     api.defaults.headers.common.Authorization = 'Bearer ' + accessToken
     return true
   }
-  if (supabaseConfigured()) { await sendSignInLink(); return false }   // continues when the emailed link is opened
+  if (supabaseConfigured()) { await sendSignInLink(create); return false }   // continues when the emailed link is opened
   const endpoint = issuerEndpoint(import.meta.env.VITE_OIDC_AUTHORIZE_URL)
   if (!clientId) throw new Error('Facility sign-in has not been configured.')
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)))
@@ -145,10 +149,29 @@ export function finishSignIn() {
     if (typeof session.access_token !== 'string' || session.token_type?.toLowerCase() !== 'bearer') throw new Error('Invalid facility session.')
     expiresAt = Date.now() + 1000 * Math.max(0, Number(session.expires_in ?? 300) - 10)
     accessToken = session.access_token
+    refreshToken = typeof session.refresh_token === 'string' ? session.refresh_token : null
     api.defaults.headers.common.Authorization = 'Bearer ' + accessToken
     return true
   })()
   return callback
+}
+
+/**
+ * Ask the identity provider for a fresh access token. The server derives organization membership each time a token is issued, so this
+ * is how a newly created organization reaches the session without another emailed link. False when there is nothing to refresh with.
+ */
+export async function refreshSession() {
+  if (!refreshToken || !supabaseConfigured()) return false
+  const res = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', credentials: 'omit', redirect: 'error',
+    headers: supabaseHeaders, body: JSON.stringify({ refresh_token: refreshToken }) })
+  if (!res.ok) return false
+  const session = await res.json()
+  if (typeof session.access_token !== 'string' || session.token_type?.toLowerCase() !== 'bearer') return false
+  expiresAt = Date.now() + 1000 * Math.max(0, Number(session.expires_in ?? 300) - 10)
+  accessToken = session.access_token
+  refreshToken = typeof session.refresh_token === 'string' ? session.refresh_token : refreshToken
+  api.defaults.headers.common.Authorization = 'Bearer ' + accessToken
+  return true
 }
 
 /** Shared axios client for the facility operations API (same in-memory bearer token). */
@@ -160,6 +183,7 @@ export function signOut() {
   if (accessToken && supabaseConfigured()) fetch(`${supabaseUrl}/auth/v1/logout?scope=local`, { method: 'POST', credentials: 'omit', keepalive: true,
     headers: { ...supabaseHeaders, Authorization: 'Bearer ' + accessToken } }).catch(() => {})
   accessToken = null
+  refreshToken = null
   expiresAt = 0
   callback = undefined
   delete api.defaults.headers.common.Authorization

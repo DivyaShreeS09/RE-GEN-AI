@@ -78,6 +78,7 @@ from core.intelligence import router as intelligence_router
 from core.agent_safety import router as explain_router
 from core.reports import router as reports_router, manual_workers
 from core.access import router as access_router
+from core.onboarding import router as onboarding_router
 from core.monitoring import router as monitoring_router
 from core.workorders import router as workorders_router
 from core.insights import router as insights_router
@@ -97,6 +98,7 @@ app.include_router(intelligence_router)
 app.include_router(explain_router)
 app.include_router(reports_router)
 app.include_router(access_router)
+app.include_router(onboarding_router)
 app.include_router(monitoring_router)
 app.include_router(workorders_router)
 app.include_router(insights_router)
@@ -133,7 +135,8 @@ async def database_error(request, exc):
 # Public routes: an Authorization header must not exempt them from the anonymous limit (waste inventory analysis optionally
 # reads a credential, but is open to anonymous callers).
 PUBLIC_ROUTES = re.compile(r"/(demo/waste|demo-data/[^/]+|analyze/(water|energy|waste/materials|waste/inventory|upload)|upload/validate|interpret/datasets|dashboard/summary|agent-war-room"
-                           r"|generate/action-plan|system/architecture|actions/[^/]+/execute|passports/[^/]+|v1/interface|v1/provision)")
+                           r"|generate/action-plan|system/architecture|actions/[^/]+/execute|passports/[^/]+|v1/interface|v1/provision"
+                           r"|v1/registration|v1/onboarding|v1/organizations)")
 
 
 class RequestSizeLimit:

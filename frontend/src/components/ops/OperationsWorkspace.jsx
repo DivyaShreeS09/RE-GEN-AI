@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, ClipboardCheck, FileText, Plus } from 'lucide-react'
-import { SESSION_ENDED, emailSignIn, finishSignIn, isSignedIn, sessionClaims, signIn, signOut, workersMode } from '../../api'
+import { SESSION_ENDED, emailSignIn, finishSignIn, isSignedIn, registrationState, sessionClaims, signIn, signOut, workersMode } from '../../api'
 import { getSite, listNotifications, listSites, markNotificationRead } from '../../opsApi'
 import { AsyncView, Notice, OriginBadge, SeverityBadge } from './ui'
 import { ago, useAsync } from './helpers'
@@ -17,6 +17,7 @@ const WasteRecovery = lazy(() => import('./WasteRecovery'))
 const Reports = lazy(() => import('./Reports'))
 const Settings = lazy(() => import('./Settings'))
 const Onboarding = lazy(() => import('./Onboarding'))
+const OrganizationSetup = lazy(() => import('./OrganizationSetup'))
 const WarRoom = lazy(() => import('./WarRoom'))
 const LossMap = lazy(() => import('./LossMap'))
 const FacilityActions = lazy(() => import('./FacilityActions'))
@@ -97,10 +98,14 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
   const [creating, setCreating] = useState(null)   // null, or { rehearsal }
   const [welcomed, setWelcomed] = useState(null)   // the facility just created
   const [workers, setWorkers] = useState('continuous')
+  const [registration, setRegistration] = useState(null)   // 'open' | 'full' | 'closed' | 'unavailable', asked of the server
+  const [, setTick] = useState(0)
   useEffect(() => { let live = true; workersMode().then(mode => { if (live) setWorkers(mode) }); return () => { live = false } }, [])
   const claims = signed ? sessionClaims() : null
   const role = claims?.role
   const canCreate = role === 'admin' && !claims?.sites
+  // A verified sign-in that carries no organization yet: the person creates theirs instead of calling any facility route.
+  const needsOrganization = Boolean(claims) && !claims.tenant
 
   // Returning from the identity provider: finish the code exchange (a no-op otherwise).
   useEffect(() => {
@@ -118,12 +123,19 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
     return () => window.removeEventListener(SESSION_ENDED, ended)
   }, [])
 
-  const sites = useAsync(() => (signed ? listSites() : Promise.resolve(null)), [signed])
+  useEffect(() => {
+    if (signed) return undefined
+    let live = true
+    registrationState().then(state => { if (live) setRegistration(state) })
+    return () => { live = false }
+  }, [signed])
+
+  const sites = useAsync(() => (signed && !needsOrganization ? listSites() : Promise.resolve(null)), [signed, needsOrganization])
   useEffect(() => {
     if (sites.data?.length && !sites.data.some(s => s.id === siteId)) setSiteId(sites.data[0].id)
   }, [sites.data]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (siteId) sessionStorage.setItem('regen-site', siteId) }, [siteId])
-  const site = useAsync(() => (signed && siteId ? getSite(siteId) : Promise.resolve(null)), [signed, siteId])
+  const site = useAsync(() => (signed && !needsOrganization && siteId ? getSite(siteId) : Promise.resolve(null)), [signed, needsOrganization, siteId])
   useEffect(() => {
     if (signed && (sites.unauthorized || site.unauthorized)) { setSigned(false); setAuthNotice('Your session has expired. Sign in again to continue.') }
   }, [sites.unauthorized, site.unauthorized]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -132,23 +144,31 @@ export default function OperationsWorkspace({ signInDestination = 'operations', 
   const openZone = useCallback((key, id) => { setZoneFocus(id); setTab(key) }, [])
   const navigate = useCallback(key => { setTab(key); window.scrollTo?.(0, 0) }, [])
 
-  const doSignIn = async () => {
+  const doSignIn = async (create = false) => {
     setAuthBusy(true); setAuthError(null)
     try {
       sessionStorage.setItem('regen-signin-destination', signInDestination)
-      if (await signIn()) { setSigned(true); setAuthNotice(null) } else if (emailSignIn()) { setAuthBusy(false); return } else return   // an emailed link continues the sign-in; otherwise redirecting to the identity provider
+      if (await signIn({ create })) { setSigned(true); setAuthNotice(null) } else if (emailSignIn()) { setAuthBusy(false); return } else return   // an emailed link continues the sign-in; otherwise redirecting to the identity provider
     } catch (e) { setAuthError(e.message) }
     setAuthBusy(false)
   }
   const doSignOut = () => { signOut(); setSiteId(''); setCreating(null); setWelcomed(null); setTab('overview'); setSigned(false); setAuthError(null); setAuthNotice('You are signed out.') }
 
-  if (!signed) return <SignInScreen busy={authBusy} error={authError} notice={authNotice} onSignIn={doSignIn} />
+  if (!signed) return <SignInScreen busy={authBusy} error={authError} notice={authNotice} onSignIn={() => doSignIn(false)} onCreate={() => doSignIn(true)} registration={registration} />
 
   const list = sites.data || []
   const current = site.data && site.data.id === siteId ? site.data : null
   const tabs = tabsFor(current?.config)
   const active = tabs.some(([key]) => key === tab) ? tab : 'overview'
   const account = <AccountMenu claims={claims} onSignOut={doSignOut} />
+
+  if (needsOrganization) {
+    return (
+      <Suspense fallback={<p role="status" className="p-4 text-sm">Loading…</p>}>
+        <OrganizationSetup account={account} onReady={() => setTick(n => n + 1)} onSignOut={doSignOut} />
+      </Suspense>
+    )
+  }
 
   if (creating) {
     return (

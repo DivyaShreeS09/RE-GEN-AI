@@ -2,11 +2,11 @@
 from sqlalchemy import Column, Integer, select, inspect, text
 
 from core.database import Base, engine, MissionInferenceBudget
-from core import access, recovery, telemetry, facility, hardware, monitoring, workorders, ratelimit, reports  # register persistent models
+from core import access, recovery, telemetry, facility, hardware, monitoring, workorders, ratelimit, reports, onboarding  # register persistent models
 
 from core.execution_queue import ExecutionJob
 EXECUTION_JOB_TABLE = ExecutionJob.__tablename__
-REVISION = 7
+REVISION = 8
 # Additive revision 4: universal facility model and hardware registry.
 REVISION_4_MODELS = (facility.Site, facility.SiteConfigVersion, facility.Zone, facility.Asset, facility.MaintenanceRecord,
                      facility.CustomTemplate, hardware.HwDevice, hardware.HwObservation, hardware.HwBatch,
@@ -20,7 +20,9 @@ REVISION_5_MODELS = (monitoring.MonSchedule, monitoring.MonRun, monitoring.MonAl
 REVISION_6_MODELS = (ratelimit.RateBucket, reports.ReportJob)
 # Additive revision 7: the server-side record of withdrawn access that background jobs check again before they run or commit.
 REVISION_7_MODELS = (access.AccessRevocation,)
-ADDED_MODELS = (*REVISION_4_MODELS, *REVISION_5_MODELS, *REVISION_6_MODELS, *REVISION_7_MODELS)
+# Additive revision 8: database-backed organizations and memberships (the authority behind the token hook) and platform switches.
+REVISION_8_MODELS = (onboarding.Organization, onboarding.OrgMember, onboarding.PlatformSetting)
+ADDED_MODELS = (*REVISION_4_MODELS, *REVISION_5_MODELS, *REVISION_6_MODELS, *REVISION_7_MODELS, *REVISION_8_MODELS)
 
 
 class SchemaRevision(Base):
@@ -37,7 +39,7 @@ def upgrade(target=engine):
         if revision is None:
             Base.metadata.create_all(connection)
             connection.execute(SchemaRevision.__table__.insert().values(version=REVISION))
-        elif revision in (1, 2, 3, 4, 5, 6):
+        elif revision in (1, 2, 3, 4, 5, 6, 7):
             if revision < 3:
                 ExecutionJob.__table__.create(connection, checkfirst=True)
                 MissionInferenceBudget.__table__.create(connection, checkfirst=True)

@@ -5,6 +5,10 @@ const get = (path, params) => http.get(path, { params }).then(r => r.data)
 const post = (path, body = {}) => http.post(path, body).then(r => r.data)
 const enc = encodeURIComponent
 
+// Organization onboarding (needs a verified sign-in, not an organization)
+export const getOnboarding = () => get('/v1/onboarding')
+export const createOrganization = name => post('/v1/organizations', { name })
+
 // Facilities
 export const listSites = () => get('/v1/sites')
 export const getSite = id => get(`/v1/sites/${enc(id)}`)

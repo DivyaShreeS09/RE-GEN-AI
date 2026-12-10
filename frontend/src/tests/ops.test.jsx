@@ -6,7 +6,7 @@ import { rangeBounds } from '../components/ops/helpers'
 import { blankConfig, fromApiConfig, localInput, nextActions, parseZones, toApiConfig, toMetric, zonesToText } from '../components/ops/model'
 import { BackgroundReports } from '../components/ops/Reports'
 
-vi.mock('../api', () => ({ http: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() }, signIn: vi.fn(), isSignedIn: () => false, sessionClaims: () => null }))
+vi.mock('../api', () => ({ http: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() }, signIn: vi.fn(), isSignedIn: () => false, sessionClaims: () => null, registrationState: () => Promise.resolve('open') }))
 
 describe('AsyncView', () => {
   it('shows loading, error with retry, empty and content states', () => {

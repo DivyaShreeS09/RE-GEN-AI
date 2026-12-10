@@ -102,4 +102,42 @@ describe('Supabase email sign-in link (PKCE)', () => {
     expect(init.headers.Authorization).toBe('Bearer ' + token)
     expect(api.isSignedIn()).toBe(false)
   })
+
+  it('asks for a registering link only when creating an organization; plain sign-in never registers', async () => {
+    const calls = []
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => { calls.push(JSON.parse(init.body)); return new Response('{}', { status: 200 }) }))
+    const api = await load()
+    api.registerEmailDialog({ ask: vi.fn(async mode => { calls.push({ mode }); return 'new.owner@example.org' }), sent: vi.fn(), close: vi.fn() })
+    await api.signIn({ create: true })
+    await api.signIn()
+    expect(calls.filter(c => c.email).map(c => c.create_user)).toEqual([true, false])
+    expect(calls.filter(c => c.mode).map(c => c.mode)).toEqual(['create', 'signin'])
+  })
+
+  it('refreshes the session in memory so a new organization reaches the token without another email', async () => {
+    const before = jwt({ sub: 'u', email: 'new.owner@example.org', app_metadata: { regen_email_verified: true } })
+    const after = jwt({ sub: 'u', email: 'new.owner@example.org', app_metadata: { regen_email_verified: true, tenant_id: 'org-1', regen_role: 'admin', regen_sites: '*' } })
+    const answers = [{ access_token: before, refresh_token: 'r1', token_type: 'bearer', expires_in: 3600 }, { access_token: after, refresh_token: 'r2', token_type: 'bearer', expires_in: 3600 }]
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(answers.shift()), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const api = await load()
+    localStorage.setItem('regen-pkce', JSON.stringify({ verifier: 'v'.repeat(64), at: Date.now() }))
+    history.replaceState(null, '', '/?code=abc')
+    await api.finishSignIn()
+    expect(api.sessionClaims().tenant).toBeUndefined()
+    expect(await api.refreshSession()).toBe(true)
+    const [url, init] = fetchMock.mock.calls.at(-1)
+    expect(url).toBe(URL_ + '/auth/v1/token?grant_type=refresh_token')
+    expect(JSON.parse(init.body)).toEqual({ refresh_token: 'r1' })
+    expect(api.sessionClaims()).toMatchObject({ tenant: 'org-1', role: 'admin', sites: null })
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('r1')       // the refresh token is never persisted
+  })
+
+  it('has nothing to refresh without a session, and reports a rejected refresh as false', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 400 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const api = await load()
+    expect(await api.refreshSession()).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 })

@@ -89,7 +89,7 @@ def test_revision_one_preserves_unassigned_legacy_analysis():
     with Session(legacy) as db:
         assert db.get(AnalysisRun, identifier).org_name == "Synthetic legacy facility"
         assert db.get(RunOwner, identifier) is None
-        assert db.scalars(select(SchemaRevision.version)).all() == [7]
+        assert db.scalars(select(SchemaRevision.version)).all() == [8]
         from sqlalchemy import inspect
         assert inspect(legacy).has_table("execution_jobs")
     legacy.dispose()
@@ -113,7 +113,7 @@ def test_upgrade_revision_one_and_restore_synthetic_backup(tmp_path):
     upgrade(target)
     with target.connect() as conn:
         assert conn.exec_driver_sql("SELECT id FROM fixture_marker").scalar_one() == 19
-        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 7
+        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 8
         assert inspect(conn).has_table("execution_jobs")
         assert inspect(conn).has_table("mission_inference_budgets")
     target.dispose()
@@ -124,7 +124,7 @@ def test_revision_three_upgrades_additively_to_universal_facility_schema(tmp_pat
     from core.database import AnalysisRun, RunOwner
     from core.execution_queue import ExecutionJob
     from core.database import MissionInferenceBudget
-    from core.schema import REVISION_4_MODELS, REVISION_5_MODELS, REVISION_6_MODELS, REVISION_7_MODELS, SchemaRevision, upgrade
+    from core.schema import REVISION_4_MODELS, REVISION_5_MODELS, REVISION_6_MODELS, REVISION_7_MODELS, REVISION_8_MODELS, SchemaRevision, upgrade
     from core.telemetry import Device, Observation
     target = create_engine(f"sqlite:///{tmp_path / 'rev3.db'}")
     for table in (SchemaRevision, AnalysisRun, RunOwner, ExecutionJob, MissionInferenceBudget, Device, Observation):
@@ -138,8 +138,8 @@ def test_revision_three_upgrades_additively_to_universal_facility_schema(tmp_pat
     upgrade(target)
     upgrade(target)
     with target.connect() as conn:
-        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 7
-        assert all(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_4_MODELS, *REVISION_5_MODELS, *REVISION_6_MODELS, *REVISION_7_MODELS))
+        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 8
+        assert all(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_4_MODELS, *REVISION_5_MODELS, *REVISION_6_MODELS, *REVISION_7_MODELS, *REVISION_8_MODELS))
         assert conn.exec_driver_sql("SELECT org_name FROM analysis_runs").scalar_one() == "Synthetic revision-three site"
         assert conn.exec_driver_sql("SELECT tenant FROM analysis_run_owners").scalar_one() == "tenant-three"
         assert conn.exec_driver_sql("SELECT id FROM meter_devices").scalar_one() == "legacy-meter"
@@ -163,7 +163,7 @@ def test_revision_four_upgrades_additively_to_operational_schema(tmp_path):
     upgrade(target)
     upgrade(target)
     with target.connect() as conn:
-        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 7
+        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 8
         assert all(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_5_MODELS, *REVISION_6_MODELS))
         assert conn.exec_driver_sql("SELECT name FROM facility_sites").scalar_one() == "Existing site"
     target.dispose()
@@ -218,8 +218,67 @@ def test_failed_postgresql_migration_rolls_back_completely_and_can_be_retried():
             assert not any(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_5_MODELS, *REVISION_6_MODELS))    # nothing half-applied
         upgrade(target)
         with target.connect() as conn:
-            assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 7
+            assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 8
             assert all(inspect(conn).has_table(m.__tablename__) for m in (*REVISION_5_MODELS, *REVISION_6_MODELS))
+    finally:
+        target.dispose()
+        with psycopg.connect(dsn, autocommit=True) as plain:
+            plain.execute(psycopg.sql.SQL("DROP SCHEMA {} CASCADE").format(psycopg.sql.Identifier(schema)))
+
+
+def _revision_seven_database(target):
+    """A database exactly as revision 7 left it: every table except the revision 8 ones, one real-looking facility row."""
+    from core.database import Base
+    from core.schema import REVISION_8_MODELS, SchemaRevision
+    skipped = {m.__tablename__ for m in REVISION_8_MODELS}
+    Base.metadata.create_all(target, tables=[t for name, t in Base.metadata.tables.items() if name not in skipped])
+    with target.begin() as conn:
+        SchemaRevision.__table__.create(conn, checkfirst=True)
+        conn.execute(SchemaRevision.__table__.insert().values(version=7))
+        conn.exec_driver_sql("INSERT INTO facility_sites (id, tenant, name, facility_type, data_origin, archived, created_at) VALUES ('s7', 'tenant-seven', 'Revision seven site', 'custom', 'real', false, '2026-01-01 00:00:00')")
+
+
+def test_revision_seven_upgrades_to_organizations_without_touching_existing_records(tmp_path):
+    from sqlalchemy import create_engine, inspect
+    from core.schema import REVISION_8_MODELS, upgrade
+    target = create_engine(f"sqlite:///{tmp_path / 'rev7.db'}")
+    _revision_seven_database(target)
+    assert not inspect(target).has_table("organizations")
+    upgrade(target)
+    upgrade(target)                                   # idempotent
+    with target.connect() as conn:
+        assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 8
+        assert all(inspect(conn).has_table(m.__tablename__) for m in REVISION_8_MODELS)
+        assert conn.exec_driver_sql("SELECT name FROM facility_sites").scalar_one() == "Revision seven site"
+        assert conn.exec_driver_sql("SELECT count(*) FROM organizations").scalar_one() == 0     # no organization is invented
+    target.dispose()
+
+
+def test_postgresql_revision_seven_to_eight_migration_preserves_records_and_is_repeatable():
+    import os
+    import pytest
+    if os.environ.get("REGEN_TEST_POSTGRES") != "1":
+        pytest.skip("Needs the PostgreSQL integration target.")
+    from uuid import uuid4
+    import psycopg
+    from sqlalchemy import create_engine, inspect
+    from sqlalchemy.engine import make_url
+    from core.schema import REVISION_8_MODELS, upgrade
+    dsn = os.environ["REGEN_TEST_POSTGRES_DSN"]
+    schema = "rev8_" + uuid4().hex
+    with psycopg.connect(dsn, autocommit=True) as plain:
+        plain.execute(psycopg.sql.SQL("CREATE SCHEMA {}").format(psycopg.sql.Identifier(schema)))
+    target = create_engine(make_url(dsn).set(drivername="postgresql+psycopg").update_query_dict({"options": "-csearch_path=" + schema}))
+    try:
+        _revision_seven_database(target)
+        upgrade(target)
+        upgrade(target)
+        with target.connect() as conn:
+            assert conn.exec_driver_sql("SELECT version FROM regen_schema_revision").scalar_one() == 8
+            assert all(inspect(conn).has_table(m.__tablename__) for m in REVISION_8_MODELS)
+            assert conn.exec_driver_sql("SELECT name FROM facility_sites").scalar_one() == "Revision seven site"
+            constraints = {c["name"] for c in inspect(conn).get_unique_constraints("organizations")}
+            assert any("created_by" in name for name in constraints)      # one organization per account is a database guarantee
     finally:
         target.dispose()
         with psycopg.connect(dsn, autocommit=True) as plain:
