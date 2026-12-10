@@ -536,3 +536,13 @@ Raw evidence: `.regen-verification/freeze_20261209/` and `.regen-verification/br
 | Commercial production | Not ready: no operational evidence, independent security test or field validation of detection |
 
 Software work is frozen. The next phase is physical hardware integration.
+
+### Organization onboarding and Google sign-in (2026-12-10)
+| Item | Status | Evidence | Limits |
+|---|---|---|---|
+| Hook, DB-backed membership, revocation | PASS (live) | `onboarding_live_verify.py` stages hook and enforce | disposable accounts; revocation seen within the 5 s cache |
+| Cross-organization isolation | PASS (live) | stage isolation | one pair of organizations |
+| Organization creation, duplicate refusal, cap, kill switch | PASS (live) | stage create; cap and concurrency in `test_onboarding.py` | the 25 cap was exercised in tests, not by creating 25 live organizations |
+| Google handoff, scopes `email profile` | PASS (browser) | deployed gate to accounts.google.com, desktop and mobile | consent not completed |
+| External user completes onboarding with Google | NOT EVIDENCED | none | requires a real Google account and the consent screen in production |
+| Owner's Google sign-in links to existing account | NOT EVIDENCED | none | to be checked after the owner signs in once |
