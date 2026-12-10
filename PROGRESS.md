@@ -410,3 +410,17 @@ Detail, results and open findings: `ACCEPTANCE_AUDIT.md`. **Schema revision 7** 
 | Hardware contract (rebuilt release stack) | 18 of 18 on the rebuilt stack (revision 6 volume migrated to 7); no traceback or 5xx in service logs |
 
 Commands: `python -m pytest` in `backend/` (PostgreSQL with `REGEN_TEST_POSTGRES=1`); `vitest run`, `oxlint`, `vite build` in `frontend/`; `.regen-verification/browser_freeze_20261209.py`; `.regen-verification/closure_stack_20261209.py contract`. No load, soak or detector benchmarks were repeated.
+
+## Organization onboarding (2026-12-10)
+- Built: revision 8 tables, membership hook SQL, `core/onboarding.py` (create, capacity under advisory lock, kill switch read from the database, operator commands), identity-only dependency in `core/auth.py`, optional `REGEN_MEMBERSHIP_SOURCE=database` enforcement (marker claim plus live membership check), gate with Create / Sign in, organization setup screen, in-memory session refresh.
+- Production migration: logical backup of all 40 tables (checksummed manifest), restored into scratch PostgreSQL 17 with identical row counts, 7 to 8 rehearsed on the restored copy, then applied to production; RLS and grants verified on the new tables. The owner account was adopted under its existing tenant.
+
+### Verification actually run (2026-12-10)
+| Check | Result |
+|---|---|
+| Backend, SQLite | 652 passed, 4 skipped, 1 failed |
+| Backend, PostgreSQL | 656 passed, 0 skipped, 1 failed, no fixture schema left |
+| Frontend | 113 of 113 (five consecutive full runs), lint clean, build succeeded |
+| Live | three public workflows anonymous on desktop and mobile; gate shows Create (disabled while closed) and Sign in; private routes 401 anonymously |
+
+The one failure in both backend runs is `test_optional_research_reaches_deadline_while_semantic_batch_is_pending` (`0.1000000000003638 <= 0.1`, a clock-precision comparison). It fails the same way on a clean checkout of the previous commit 60e664f; it is not caused by this work and was left unchanged.

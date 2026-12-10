@@ -481,7 +481,7 @@ Supersedes the open findings and readiness table of the previous entry where it 
 ### 1. Background job authorization
 Cause: an investigation or report queued by a member kept running after the identity provider's token for that member stopped being valid for them, because the queue held only the member's subject and the job checked nothing.
 
-The identity architecture has no server-side membership table: role and sites live in the provider's signed token until it expires. Immediate revocation therefore needs a server-side record, added as schema **revision 7** (`access_revocations`, additive; `python -m core.schema` before deploying). An organization administrator adds a revocation for a subject (whole organization or one site) with `POST /v1/access-revocations`; background work asks that record again:
+(Superseded 2026-12-10 by schema revision 8: organization membership now lives in `org_members` and is written into tokens by a Supabase token hook; see PROJECT_STATE.md. The paragraph below describes revision 7.) The identity architecture had no server-side membership table: role and sites lived in the provider's signed token until it expired. Immediate revocation therefore needs a server-side record, added as schema **revision 7** (`access_revocations`, additive; `python -m core.schema` before deploying). An organization administrator adds a revocation for a subject (whole organization or one site) with `POST /v1/access-revocations`; background work asks that record again:
 
 | Moment | Check |
 |---|---|
