@@ -544,5 +544,7 @@ Software work is frozen. The next phase is physical hardware integration.
 | Cross-organization isolation | PASS (live) | stage isolation | one pair of organizations |
 | Organization creation, duplicate refusal, cap, kill switch | PASS (live) | stage create; cap and concurrency in `test_onboarding.py` | the 25 cap was exercised in tests, not by creating 25 live organizations |
 | Google handoff, scopes `email profile` | PASS (browser) | deployed gate to accounts.google.com, desktop and mobile | consent not completed |
-| External user completes onboarding with Google | NOT EVIDENCED | none | requires a real Google account and the consent screen in production |
-| Owner's Google sign-in links to existing account | NOT EVIDENCED | none | to be checked after the owner signs in once |
+| External user completes onboarding with Google | PASS (live) | account created `REGEN TEST` (`org-4829c99c4b2271c2`) and a facility; `org_created` and `site_created` audit rows; hook ran in auth logs | one external account; the organization is kept as disposable test data |
+| Owner's Google sign-in links to existing account | PASS (live) | same user id, identities `email,google`, membership unchanged, later sign-in 2026-12-10 11:59 UTC | none |
+| Returning sign-in of the external account after creation | NOT EVIDENCED | logins in the logs all precede creation | not repeated by the tester |
+| Sample data | NOTE | `REGEN TEST` is test data; `Centralia` is a sample facility, not a client deployment | kept by the owner's decision |
